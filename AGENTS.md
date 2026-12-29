@@ -19,3 +19,11 @@ Apply M3-DCD-1, FAQDD and SYNEXIA-LDD-1 to all modules, including bug fixes, doc
 
 Connect each FAQ to a contract, example and regression check. Attach imports to files and track method use separately. Reproduce bugs with bounded test-only debug probes, check the first divergence against a counterexample, and remove probes before delivery. Run deterministic M3/MOP passes and Luhn summaries before bounded CpuLLM review. Keep every mandatory diagnostic. Build each change in dependency order, run independent checks in parallel where appropriate and reconcile results serially. Record unrun checks as NOT_RUN. Keep private evidence in authorized GitHub and Drive locations.
 <!-- /M3-DCD-LDD-1:2026-12-26 -->
+
+<!-- MOP-RDE-1 -->
+## Recursive design and verification
+
+Identify the actor, domain nouns and verbs, affected services, and trust boundaries where they matter to the work. Record the chosen stack, middleware, and algorithm when those choices affect the contract. Validate applicable contracts with positive and negative cases.
+
+Turn unresolved, contradicted, or withdrawn FAQs into source-linked requirements for the next pass. Recheck affected dependents until no new questions arise. Keep outstanding requirements open.
+<!-- /MOP-RDE-1 -->
