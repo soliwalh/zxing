@@ -16,6 +16,8 @@
 
 package com.google.zxing.client.j2se;
 
+import com.google.zxing.LuminanceSource;
+
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -25,6 +27,19 @@ import java.awt.image.BufferedImage;
  * Tests {@link BufferedImageLuminanceSource}.
  */
 public final class BufferedImageLuminanceSourceTest extends Assert {
+
+  @Test
+  public void testNestedCropUsesCurrentView() {
+    LuminanceSource source =
+        new BufferedImageLuminanceSource(new BufferedImage(3, 3, BufferedImage.TYPE_INT_RGB));
+    LuminanceSource view = source.crop(1, 1, 1, 1);
+    assertArrayEquals(view.getMatrix(), view.crop(0, 0, 1, 1).getMatrix());
+    assertThrows(IllegalArgumentException.class, () -> view.crop(-1, 0, 1, 1));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(0, -1, 1, 1));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(0, 0, 2, 1));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(0, 0, 1, 2));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(1, 0, Integer.MAX_VALUE, 1));
+  }
 
   @Test
   public void testInvalidCropRectangleOnGrayImage() {
