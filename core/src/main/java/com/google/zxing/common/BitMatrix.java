@@ -277,12 +277,13 @@ public final class BitMatrix implements Cloneable {
   }
 
   /**
-   * <p>Sets a square region of the bit matrix to true.</p>
+   * <p>Sets a rectangular region of the bit matrix to true.</p>
    *
    * @param left The horizontal position to begin at (inclusive)
    * @param top The vertical position to begin at (inclusive)
    * @param width The width of the region
    * @param height The height of the region
+   * @throws IllegalArgumentException if the region is empty or extends outside the matrix
    */
   public void setRegion(int left, int top, int width, int height) {
     if (top < 0 || left < 0) {
@@ -291,11 +292,12 @@ public final class BitMatrix implements Cloneable {
     if (height < 1 || width < 1) {
       throw new IllegalArgumentException("Height and width must be at least 1");
     }
-    int right = left + width;
-    int bottom = top + height;
-    if (bottom > this.height || right > this.width) {
+    // Check the available space before adding the extents, which could overflow.
+    if (height > this.height - top || width > this.width - left) {
       throw new IllegalArgumentException("The region must fit inside the matrix");
     }
+    int right = left + width;
+    int bottom = top + height;
     for (int y = top; y < bottom; y++) {
       int offset = y * rowSize;
       for (int x = left; x < right; x++) {
@@ -326,10 +328,16 @@ public final class BitMatrix implements Cloneable {
 
   /**
    * @param y row to set
-   * @param row {@link BitArray} to copy from
+   * @param row {@link BitArray} to copy from. Bits beyond the matrix width are ignored.
    */
   public void setRow(int y, BitArray row) {
-    System.arraycopy(row.getBitArray(), 0, bits, y * rowSize, rowSize);
+    int offset = y * rowSize;
+    System.arraycopy(row.getBitArray(), 0, bits, offset, rowSize);
+    // As in flip(), leave the unused bits of the final word clear.
+    int remainder = width % 32;
+    if (remainder != 0) {
+      bits[offset + rowSize - 1] &= (1 << remainder) - 1;
+    }
   }
 
   /**
