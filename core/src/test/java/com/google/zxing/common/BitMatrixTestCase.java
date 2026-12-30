@@ -59,6 +59,38 @@ public final class BitMatrixTestCase extends Assert {
   }
 
   @Test
+  public void testSetRegionRejectsOverflowWithoutChangingMatrix() {
+    BitMatrix matrix = new BitMatrix(5, 4);
+    matrix.setRegion(3, 2, 2, 2);
+    BitMatrix original = matrix.clone();
+    int max = Integer.MAX_VALUE;
+    int[][] invalid = { { 1, 0, max, 1 }, { 0, 1, 1, max }, { max, 0, 1, 1 }, { 0, max, 1, 1 } };
+    for (int[] r : invalid) {
+      assertThrows(IllegalArgumentException.class, () -> matrix.setRegion(r[0], r[1], r[2], r[3]));
+      assertEquals(original, matrix);
+    }
+  }
+
+  @Test
+  public void testSetRowKeepsOnlyVisibleBits() {
+    for (int width : new int[] { 1, 31, 32, 33, 63, 64, 65 }) {
+      BitMatrix matrix = new BitMatrix(width, 3);
+      BitArray row = new BitArray(width + 32);
+      row.setRange(width, row.getSize());
+      matrix.setRow(1, row);
+      assertNull(matrix.getEnclosingRectangle());
+      row.set(width - 1);
+      matrix.setRow(1, row);
+      assertArrayEquals(new int[] { width - 1, 1 }, matrix.getBottomRightOnBit());
+      assertArrayEquals(new int[] { width - 1, 1, 1, 1 }, matrix.getEnclosingRectangle());
+      assertTrue(row.isRange(width - 1, row.getSize(), true));
+      BitMatrix expected = new BitMatrix(width, 3);
+      expected.set(width - 1, 1);
+      assertEquals(expected, matrix);
+    }
+  }
+
+  @Test
   public void testEnclosing() {
     BitMatrix matrix = new BitMatrix(5);
     assertNull(matrix.getEnclosingRectangle());

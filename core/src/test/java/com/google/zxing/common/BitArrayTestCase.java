@@ -134,6 +134,33 @@ public final class BitArrayTestCase extends Assert {
   }
 
   @Test
+  public void testSetBulkAcrossWords() {
+    for (int start = 1; start < 32; start++) {
+      BitArray row = new BitArray(64);
+      row.setRange(0, 64);
+      row.setBulk(start, 0x80000001);
+      assertTrue(row.isRange(0, start + 1, true));
+      assertTrue(row.isRange(start + 1, start + 31, false));
+      assertTrue(row.isRange(start + 31, 64, true));
+    }
+  }
+
+  @Test
+  public void testSetBulkAtRowEdge() {
+    BitArray row = new BitArray(33);
+    row.setBulk(1, 0x80000000);
+    BitMatrix matrix = new BitMatrix(33, 3);
+    matrix.setRow(1, row);
+    assertArrayEquals(new int[] { 32, 1, 1, 1 }, matrix.getEnclosingRectangle());
+
+    row.setBulk(31, -1);
+    assertTrue(row.isRange(0, 31, false));
+    assertTrue(row.isRange(31, 33, true));
+    row.appendBit(false);
+    assertFalse(row.get(33));
+  }
+
+  @Test
   public void testSetRange() {
     BitArray array = new BitArray(64);
     array.setRange(28, 36);

@@ -137,14 +137,29 @@ public final class BitArray implements Cloneable {
   }
 
   /**
-   * Sets a block of 32 bits, starting at bit i.
+   * Sets up to 32 bits starting at bit i. Bits past the end of the array are ignored.
    *
    * @param i first bit to set
    * @param newBits the new value of the next 32 bits. Note again that the least-significant bit
    * corresponds to bit i, the next-least-significant to i+1, and so on.
    */
   public void setBulk(int i, int newBits) {
-    bits[i >>> 5] = newBits;
+    int word = i >>> 5;
+    int shift = i & 0x1F;
+    int remaining = size - i;
+    if (remaining < 32) {
+      newBits &= (1 << remaining) - 1;
+    }
+    if (shift == 0) {
+      bits[word] = newBits;
+      return;
+    }
+    // Preserve the bits before the block in this word and after it in the next.
+    int mask = (1 << shift) - 1;
+    bits[word] = (bits[word] & mask) | (newBits << shift);
+    if (remaining > 32 - shift) {
+      bits[word + 1] = (bits[word + 1] & ~mask) | (newBits >>> (32 - shift));
+    }
   }
 
   /**

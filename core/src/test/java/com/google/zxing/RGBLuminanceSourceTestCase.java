@@ -30,6 +30,19 @@ public final class RGBLuminanceSourceTestCase extends Assert {
       0x0000FF, 0x00FF00, 0xFF0000});
 
   @Test
+  public void testNestedCropUsesCurrentView() {
+    LuminanceSource source =
+        new RGBLuminanceSource(3, 3, new int[9]);
+    LuminanceSource view = source.crop(1, 1, 1, 1);
+    assertArrayEquals(view.getMatrix(), view.crop(0, 0, 1, 1).getMatrix());
+    assertThrows(IllegalArgumentException.class, () -> view.crop(-1, 0, 1, 1));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(0, -1, 1, 1));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(0, 0, 2, 1));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(0, 0, 1, 2));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(1, 0, Integer.MAX_VALUE, 1));
+  }
+
+  @Test
   public void testCrop() {
     assertTrue(SOURCE.isCropSupported());
     LuminanceSource cropped = SOURCE.crop(1, 1, 1, 1);
