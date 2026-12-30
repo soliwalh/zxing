@@ -43,14 +43,16 @@ public final class BufferedImageLuminanceSource extends LuminanceSource {
   public BufferedImageLuminanceSource(BufferedImage image, int left, int top, int width, int height) {
     super(width, height);
 
+    int sourceWidth = image.getWidth();
+    int sourceHeight = image.getHeight();
+    if (left < 0 || top < 0 || width < 0 || height < 0 ||
+        width > sourceWidth - left || height > sourceHeight - top) {
+      throw new IllegalArgumentException("Crop rectangle does not fit within image data.");
+    }
+
     if (image.getType() == BufferedImage.TYPE_BYTE_GRAY) {
       this.image = image;
     } else {
-      int sourceWidth = image.getWidth();
-      int sourceHeight = image.getHeight();
-      if (left + width > sourceWidth || top + height > sourceHeight) {
-        throw new IllegalArgumentException("Crop rectangle does not fit within image data.");
-      }
 
       this.image = new BufferedImage(sourceWidth, sourceHeight, BufferedImage.TYPE_BYTE_GRAY);
 
@@ -153,32 +155,30 @@ public final class BufferedImageLuminanceSource extends LuminanceSource {
     return new BufferedImageLuminanceSource(rotatedImage, top, sourceWidth - (left + width), getHeight(), width);
   }
 
+  /**
+   * Rotates only this view about its center, clipping to a square as wide as its longer side.
+   * Pixels outside the view are never sampled. An empty view stays empty.
+   */
   @Override
   public LuminanceSource rotateCounterClockwise45() {
     int width = getWidth();
     int height = getHeight();
+    if (width == 0 || height == 0) {
+      return crop(0, 0, width, height);
+    }
 
-    int oldCenterX = left + width / 2;
-    int oldCenterY = top + height / 2;
-
-    // Rotate 45 degrees counterclockwise.
-    AffineTransform transform = AffineTransform.getRotateInstance(MINUS_45_IN_RADIANS, oldCenterX, oldCenterY);
-
-    int sourceDimension = Math.max(image.getWidth(), image.getHeight());
-    BufferedImage rotatedImage = new BufferedImage(sourceDimension, sourceDimension, BufferedImage.TYPE_BYTE_GRAY);
-
-    // Draw the original image into rotated, via transformation
-    Graphics2D g = rotatedImage.createGraphics();
-    g.drawImage(image, transform, null);
-    g.dispose();
-
-    int halfDimension = Math.max(width, height) / 2;
-    int newLeft = Math.max(0, oldCenterX - halfDimension);
-    int newTop = Math.max(0, oldCenterY - halfDimension);
-    int newRight = Math.min(sourceDimension - 1, oldCenterX + halfDimension);
-    int newBottom = Math.min(sourceDimension - 1, oldCenterY + halfDimension);
-
-    return new BufferedImageLuminanceSource(rotatedImage, newLeft, newTop, newRight - newLeft, newBottom - newTop);
+    int side = Math.max(width, height);
+    BufferedImage rotated = new BufferedImage(side, side, BufferedImage.TYPE_BYTE_GRAY);
+    AffineTransform transform = AffineTransform.getTranslateInstance(side / 2.0, side / 2.0);
+    transform.rotate(MINUS_45_IN_RADIANS);
+    transform.translate(-width / 2.0, -height / 2.0);
+    Graphics2D graphics = rotated.createGraphics();
+    try {
+      graphics.drawImage(image.getSubimage(left, top, width, height), transform, null);
+    } finally {
+      graphics.dispose();
+    }
+    return new BufferedImageLuminanceSource(rotated);
   }
 
 }
