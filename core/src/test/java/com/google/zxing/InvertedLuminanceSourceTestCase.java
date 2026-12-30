@@ -27,6 +27,19 @@ import java.awt.image.BufferedImage;
 public final class InvertedLuminanceSourceTestCase extends Assert {
 
   @Test
+  public void testNestedCropUsesCurrentView() {
+    LuminanceSource source =
+        new BufferedImageLuminanceSource(new BufferedImage(3, 3, BufferedImage.TYPE_BYTE_GRAY)).invert();
+    LuminanceSource view = source.crop(1, 1, 1, 1);
+    assertArrayEquals(view.getMatrix(), view.crop(0, 0, 1, 1).getMatrix());
+    assertThrows(IllegalArgumentException.class, () -> view.crop(-1, 0, 1, 1));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(0, -1, 1, 1));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(0, 0, 2, 1));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(0, 0, 1, 2));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(1, 0, Integer.MAX_VALUE, 1));
+  }
+
+  @Test
   public void testInverted() {
     BufferedImage image = new BufferedImage(2, 1, BufferedImage.TYPE_INT_RGB);
     image.setRGB(0, 0, 0xFFFFFF);

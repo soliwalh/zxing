@@ -110,6 +110,7 @@ public class GrayscaleLuminanceSource extends LuminanceSource {
 
   @Override
   public LuminanceSource crop(int left, int top, int width, int height) {
+    checkCrop(left, top, width, height);
     return new GrayscaleLuminanceSource(luminances,
                                         dataWidth,
                                         dataHeight,
