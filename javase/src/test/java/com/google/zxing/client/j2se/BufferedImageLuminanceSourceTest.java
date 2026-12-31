@@ -29,6 +29,42 @@ import java.awt.image.BufferedImage;
 public final class BufferedImageLuminanceSourceTest extends Assert {
 
   @Test
+  public void testStripRowsClearOnlyTheVisiblePrefixAndKeepSnapshot() {
+    BufferedImage input = new BufferedImage(7, 3, BufferedImage.TYPE_BYTE_GRAY);
+    input.getRaster().setSample(3, 1, 0, 231);
+    LuminanceSource rotated = new BufferedImageLuminanceSource(input, 1, 1, 5, 1).rotateCounterClockwise45();
+    input.getRaster().setSample(3, 1, 0, 0);
+    assertEquals(5, rotated.getWidth());
+    assertEquals(5, rotated.getHeight());
+    byte[] row = {7, 7, 7, 7, 7, 7};
+    assertSame(row, rotated.getRow(2, row));
+    assertArrayEquals(new byte[] {0, 0, -25, 0, 0, 7}, row);
+    assertArrayEquals(new byte[] {0, 0, 0, 0, 0, 7}, rotated.getRow(0, row));
+    assertArrayEquals(new byte[] {-25}, rotated.crop(1, 1, 3, 3).crop(1, 1, 1, 1).getMatrix());
+    assertEquals(0, rotated.crop(5, 1, 0, 3).rotateCounterClockwise().getMatrix().length);
+  }
+
+  @Test
+  public void testBothStripOrientationsAndCroppedQuarterTurns() {
+    for (boolean vertical : new boolean[]{true, false}) {
+      BufferedImage input = new BufferedImage(vertical ? 1 : 4, vertical ? 4 : 1, BufferedImage.TYPE_BYTE_GRAY);
+      for (int i = 0; i < 4; i++) {
+        input.getRaster().setSample(vertical ? 0 : i, vertical ? i : 0, 0, 10 + i);
+      }
+      LuminanceSource rotated = new BufferedImageLuminanceSource(input).rotateCounterClockwise45();
+      assertArrayEquals(vertical ? new byte[]{0, 11, 0, 0} : new byte[]{0, 0, 12, 0}, rotated.getRow(1, null));
+      LuminanceSource part = rotated.crop(1, 0, 2, 3);
+      assertArrayEquals(vertical ? new byte[]{0, 0, 12, 0, 11, 0} : new byte[]{0, 12, 0, 0, 0, 11},
+          part.rotateCounterClockwise().getMatrix());
+      LuminanceSource turn = part;
+      for (int i = 0; i < 4; i++) {
+        turn = turn.rotateCounterClockwise();
+      }
+      assertArrayEquals(part.getMatrix(), turn.getMatrix());
+    }
+  }
+
+  @Test
   public void testQuarterTurnOfColorCropRetainsAlphaAndOffsets() {
     BufferedImage image = new BufferedImage(7, 6, BufferedImage.TYPE_INT_ARGB);
     image.setRGB(3, 2, 0xFF000000);
