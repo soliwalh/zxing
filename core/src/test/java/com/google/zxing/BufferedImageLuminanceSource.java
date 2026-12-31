@@ -52,14 +52,18 @@ public final class BufferedImageLuminanceSource extends LuminanceSource {
 
     if (image.getType() == BufferedImage.TYPE_BYTE_GRAY) {
       this.image = image;
+      this.left = left;
+      this.top = top;
     } else {
-
-      this.image = new BufferedImage(sourceWidth, sourceHeight, BufferedImage.TYPE_BYTE_GRAY);
+      // Only the requested pixels need a gray backing store. Java2D needs positive dimensions.
+      this.left = 0;
+      this.top = 0;
+      this.image = new BufferedImage(Math.max(1, width), Math.max(1, height), BufferedImage.TYPE_BYTE_GRAY);
 
       WritableRaster raster = this.image.getRaster();
       int[] buffer = new int[width];
-      for (int y = top; y < top + height; y++) {
-        image.getRGB(left, y, width, 1, buffer, 0, sourceWidth);
+      for (int y = 0; y < height && width > 0; y++) {
+        image.getRGB(left, top + y, width, 1, buffer, 0, width);
         for (int x = 0; x < width; x++) {
           int pixel = buffer[x];
 
@@ -80,12 +84,9 @@ public final class BufferedImageLuminanceSource extends LuminanceSource {
                 0x200) >> 10;
           }
         }
-        raster.setPixels(left, y, width, 1, buffer);
+        raster.setPixels(0, y, width, 1, buffer);
       }
-
     }
-    this.left = left;
-    this.top = top;
   }
 
   @Override
@@ -134,25 +135,23 @@ public final class BufferedImageLuminanceSource extends LuminanceSource {
     return true;
   }
 
+  /** Rotate this view into a new raster with swapped dimensions, independent of the parent area. */
   @Override
   public LuminanceSource rotateCounterClockwise() {
-    int sourceWidth = image.getWidth();
-    int sourceHeight = image.getHeight();
-
-    // Rotate 90 degrees counterclockwise.
-    AffineTransform transform = new AffineTransform(0.0, -1.0, 1.0, 0.0, 0.0, sourceWidth);
-
-    // Note width/height are flipped since we are rotating 90 degrees.
-    BufferedImage rotatedImage = new BufferedImage(sourceHeight, sourceWidth, BufferedImage.TYPE_BYTE_GRAY);
-
-    // Draw the original image into rotated, via transformation
-    Graphics2D g = rotatedImage.createGraphics();
-    g.drawImage(image, transform, null);
-    g.dispose();
-
-    // Maintain the cropped region, but rotate it too.
     int width = getWidth();
-    return new BufferedImageLuminanceSource(rotatedImage, top, sourceWidth - (left + width), getHeight(), width);
+    int height = getHeight();
+    BufferedImage rotated = new BufferedImage(Math.max(1, height), Math.max(1, width),
+        BufferedImage.TYPE_BYTE_GRAY);
+    if (width != 0 && height != 0) {
+      AffineTransform transform = new AffineTransform(0.0, -1.0, 1.0, 0.0, 0.0, width);
+      Graphics2D graphics = rotated.createGraphics();
+      try {
+        graphics.drawImage(image.getSubimage(left, top, width, height), transform, null);
+      } finally {
+        graphics.dispose();
+      }
+    }
+    return new BufferedImageLuminanceSource(rotated, 0, 0, height, width);
   }
 
   /**

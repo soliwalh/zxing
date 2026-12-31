@@ -25,6 +25,27 @@ import java.awt.image.BufferedImage;
 public final class BufferedImageLuminanceSourceTestCase extends Assert {
 
   @Test
+  public void testQuarterTurnOfColorCropRetainsAlphaAndOffsets() {
+    BufferedImage image = new BufferedImage(7, 6, BufferedImage.TYPE_INT_ARGB);
+    image.setRGB(3, 2, 0xFF000000);
+    image.setRGB(4, 2, 0xFF555555);
+    image.setRGB(3, 3, 0xFF333333);
+    image.setRGB(4, 3, 0x00000000);
+    LuminanceSource crop = new BufferedImageLuminanceSource(image, 2, 1, 4, 4).crop(1, 1, 2, 2);
+    assertArrayEquals(new byte[] {85, -1, 0, 51}, crop.rotateCounterClockwise().getMatrix());
+    assertArrayEquals(new byte[] {-1, 51}, crop.rotateCounterClockwise().crop(1, 0, 1, 2).getMatrix());
+  }
+
+  @Test
+  public void testQuarterTurnOfEmptyColorView() {
+    BufferedImage image = new BufferedImage(3, 5, BufferedImage.TYPE_INT_RGB);
+    LuminanceSource rotated = new BufferedImageLuminanceSource(image, 3, 1, 0, 4).rotateCounterClockwise();
+    assertEquals(4, rotated.getWidth());
+    assertEquals(0, rotated.getHeight());
+    assertArrayEquals(new byte[0], rotated.getMatrix());
+  }
+
+  @Test
   public void testConstructorChecksBoundsBeforeConverting() {
     for (int type : new int[] {BufferedImage.TYPE_BYTE_GRAY, BufferedImage.TYPE_INT_RGB}) {
       BufferedImage image = new BufferedImage(3, 3, type);
