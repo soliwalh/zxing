@@ -36,6 +36,10 @@ public final class PlanarYUVLuminanceSource extends LuminanceSource {
   private final int left;
   private final int top;
 
+  /**
+   * Wraps the visible Y samples. A requested horizontal reversal modifies those samples in place.
+   * @throws IllegalArgumentException before reversal if the rectangle or visible byte span is invalid
+   */
   public PlanarYUVLuminanceSource(byte[] yuvData,
                                   int dataWidth,
                                   int dataHeight,
@@ -46,17 +50,14 @@ public final class PlanarYUVLuminanceSource extends LuminanceSource {
                                   boolean reverseHorizontal) {
     super(width, height);
 
-    if (left < 0 || top < 0 || width < 0 || height < 0 ||
-        width > dataWidth - left || height > dataHeight - top) {
-      throw new IllegalArgumentException("Crop rectangle does not fit within image data.");
-    }
+    checkPlane(yuvData, dataWidth, dataHeight, left, top, width, height);
 
     this.yuvData = yuvData;
     this.dataWidth = dataWidth;
     this.dataHeight = dataHeight;
     this.left = left;
     this.top = top;
-    if (reverseHorizontal) {
+    if (reverseHorizontal && width > 1) {
       reverseHorizontal(width, height);
     }
   }
@@ -69,6 +70,9 @@ public final class PlanarYUVLuminanceSource extends LuminanceSource {
     int width = getWidth();
     if (row == null || row.length < width) {
       row = new byte[width];
+    }
+    if (width == 0) {
+      return row;
     }
     int offset = (y + top) * dataWidth + left;
     System.arraycopy(yuvData, offset, row, 0, width);
@@ -88,6 +92,9 @@ public final class PlanarYUVLuminanceSource extends LuminanceSource {
 
     int area = width * height;
     byte[] matrix = new byte[area];
+    if (area == 0) {
+      return matrix;
+    }
     int inputOffset = top * dataWidth + left;
 
     // If the width matches the full width of the underlying data, perform a single copy.
@@ -127,6 +134,9 @@ public final class PlanarYUVLuminanceSource extends LuminanceSource {
     int width = getWidth() / THUMBNAIL_SCALE_FACTOR;
     int height = getHeight() / THUMBNAIL_SCALE_FACTOR;
     int[] pixels = new int[width * height];
+    if (pixels.length == 0) {
+      return pixels;
+    }
     byte[] yuv = yuvData;
     int inputOffset = top * dataWidth + left;
 

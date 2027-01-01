@@ -31,6 +31,32 @@ public final class GrayscaleLuminanceSourceTestCase extends Assert {
         0x3F, 0x7F, 0x3F});
 
   @Test
+  public void testRejectsIncompletePlanesBeforeRowAccess() {
+    assertThrows(IllegalArgumentException.class, () -> new GrayscaleLuminanceSource(3, 2, new byte[5]));
+    assertThrows(IllegalArgumentException.class, () -> new GrayscaleLuminanceSource(1, 1, null));
+    assertThrows(IllegalArgumentException.class, () -> new GrayscaleLuminanceSource(-1, 0, new byte[0]));
+    assertThrows(IllegalArgumentException.class, () ->
+        new GrayscaleLuminanceSource(Integer.MAX_VALUE, 3, new byte[2]));
+  }
+
+  @Test
+  public void testRotationSkipsTrailingBytesAndReturnsOnlyItsPixels() {
+    byte[] bytes = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    LuminanceSource source = new GrayscaleLuminanceSource(3, 2, bytes);
+    assertSame(bytes, source.getMatrix());
+    assertArrayEquals(new byte[] {3, 6, 2, 5, 1, 4}, source.rotateCounterClockwise().getMatrix());
+    assertArrayEquals(new byte[] {6, 5}, source.crop(1, 1, 2, 1).rotateCounterClockwise().getMatrix());
+  }
+
+  @Test
+  public void testZeroHeightRotatesToZeroWidth() {
+    LuminanceSource rotated = new GrayscaleLuminanceSource(7, 0, new byte[0]).rotateCounterClockwise();
+    assertEquals(0, rotated.getWidth());
+    assertEquals(7, rotated.getHeight());
+    assertArrayEquals(new byte[0], rotated.getRow(6, null));
+  }
+
+  @Test
   public void testNestedCropUsesCurrentView() {
     LuminanceSource source = SOURCE;
     LuminanceSource view = source.crop(1, 1, 1, 1);

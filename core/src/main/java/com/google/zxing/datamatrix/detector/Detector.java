@@ -31,6 +31,10 @@ import com.google.zxing.common.detector.WhiteRectangleDetector;
  */
 public final class Detector {
 
+  // Valid Data Matrix (ECC 200 and DMRE) symbol dimensions range from 8 to 144 modules
+  private static final int MIN_DIMENSION = 8;
+  private static final int MAX_DIMENSION = 144;
+
   private final BitMatrix image;
   private final WhiteRectangleDetector rectangleDetector;
 
@@ -69,6 +73,11 @@ public final class Detector {
     }
     if ((dimensionRight & 0x01) == 1) {
       dimensionRight += 1;
+    }
+
+    if (dimensionTop < MIN_DIMENSION || dimensionTop > MAX_DIMENSION ||
+        dimensionRight < MIN_DIMENSION || dimensionRight > MAX_DIMENSION) {
+      throw NotFoundException.getNotFoundInstance();
     }
 
     if (4 * dimensionTop < 6 * dimensionRight && 4 * dimensionRight < 6 * dimensionTop) {
@@ -338,12 +347,14 @@ public final class Detector {
   /**
    * Counts the number of black/white transitions between two points, using something like Bresenham's algorithm.
    */
-  private int transitionsBetween(ResultPoint from, ResultPoint to) {
+  int transitionsBetween(ResultPoint from, ResultPoint to) {
     // See QR Code Detector, sizeOfBlackWhiteBlackRun()
-    int fromX = (int) from.getX();
-    int fromY = (int) from.getY();
-    int toX = (int) to.getX();
-    int toY = Math.min(image.getHeight() - 1, (int) to.getY());
+    int maxX = image.getWidth() - 1;
+    int maxY = image.getHeight() - 1;
+    int fromX = Math.max(0, Math.min(maxX, (int) from.getX()));
+    int fromY = Math.max(0, Math.min(maxY, (int) from.getY()));
+    int toX = Math.max(0, Math.min(maxX, (int) to.getX()));
+    int toY = Math.max(0, Math.min(maxY, (int) to.getY()));
 
     boolean steep = Math.abs(toY - fromY) > Math.abs(toX - fromX);
     if (steep) {

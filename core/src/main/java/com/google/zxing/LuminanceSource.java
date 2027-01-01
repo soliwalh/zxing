@@ -104,6 +104,27 @@ public abstract class LuminanceSource {
   }
 
   /**
+   * Checks the packed row stride, visible rectangle and last required byte before any read or write.
+   * The final row may omit padding. Empty rectangles have no samples.
+   */
+  static void checkPlane(byte[] data, int stride, int rows, int left, int top, int width, int height) {
+    if (data == null || left < 0 || top < 0 || width < 0 || height < 0 ||
+        stride < left || rows < top || width > stride - left || height > rows - top ||
+        (width != 0 && height != 0 && ((long) top + height - 1) * stride + left + width > data.length)) {
+      throw new IllegalArgumentException("Crop rectangle does not fit within image data.");
+    }
+  }
+
+  // Check the current view before its origin is added to the requested offsets.
+  final void checkCrop(int left, int top, int width, int height) {
+    if (left < 0 || top < 0 || width < 0 || height < 0 ||
+        left > getWidth() || top > getHeight() ||
+        width > getWidth() - left || height > getHeight() - top) {
+      throw new IllegalArgumentException("Crop rectangle does not fit within image data.");
+    }
+  }
+
+  /**
    * @return Whether this subclass supports counter-clockwise rotation.
    */
   public boolean isRotateSupported() {

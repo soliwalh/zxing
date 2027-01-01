@@ -31,13 +31,12 @@ public class GrayscaleLuminanceSource extends LuminanceSource {
   private final int left;
   private final int top;
 
+  /**
+   * Wraps a packed grayscale image without copying the supplied bytes.
+   * @throws IllegalArgumentException if dimensions are negative or a required pixel is absent
+   */
   public GrayscaleLuminanceSource(int width, int height, byte[] pixels) {
-    super(width, height);
-    luminances = pixels;
-    dataWidth = width;
-    dataHeight = height;
-    left = 0;
-    top = 0;
+    this(pixels, width, height, 0, 0, width, height);
   }
 
   private GrayscaleLuminanceSource(byte[] pixels,
@@ -48,10 +47,7 @@ public class GrayscaleLuminanceSource extends LuminanceSource {
                                    int width,
                                    int height) {
     super(width, height);
-    if (left < 0 || top < 0 || width < 0 || height < 0 ||
-        width > dataWidth - left || height > dataHeight - top) {
-      throw new IllegalArgumentException("Crop rectangle does not fit within image data.");
-    }
+    checkPlane(pixels, dataWidth, dataHeight, left, top, width, height);
     this.luminances = pixels;
     this.dataWidth = dataWidth;
     this.dataHeight = dataHeight;
@@ -67,6 +63,9 @@ public class GrayscaleLuminanceSource extends LuminanceSource {
     int width = getWidth();
     if (row == null || row.length < width) {
       row = new byte[width];
+    }
+    if (width == 0) {
+      return row;
     }
     int offset = (y + top) * dataWidth + left;
     System.arraycopy(luminances, offset, row, 0, width);
@@ -86,6 +85,9 @@ public class GrayscaleLuminanceSource extends LuminanceSource {
 
     int area = width * height;
     byte[] matrix = new byte[area];
+    if (area == 0) {
+      return matrix;
+    }
     int inputOffset = top * dataWidth + left;
 
     // If the width matches the full width of the underlying data, perform a single copy.
@@ -125,30 +127,32 @@ public class GrayscaleLuminanceSource extends LuminanceSource {
     return true;
   }
 
+  /** Rotate only the current view, keeping the original row stride for reads. */
   @Override
   public LuminanceSource rotateCounterClockwise() {
-    byte[] src = this.luminances;
-    int srcWidth = this.dataWidth;
-    int srcHeight = this.dataHeight;
-    byte[] rotated = new byte[src.length];
+    int width = getWidth();
+    int height = getHeight();
+    byte[] rotated = new byte[width * height];
+    if (rotated.length == 0) {
+      return new GrayscaleLuminanceSource(height, width, rotated);
+    }
+    // Advance to the end of each tile without crossing either image boundary.
     int tileSize = 32;
-    for (int by = 0; by < srcHeight; by += tileSize) {
-      int maxY = Math.min(by + tileSize, srcHeight);
-      for (int bx = 0; bx < srcWidth; bx += tileSize) {
-        int maxX = Math.min(bx + tileSize, srcWidth);
+    for (int by = 0; by < height;) {
+      int maxY = by + Math.min(tileSize, height - by);
+      for (int bx = 0; bx < width;) {
+        int maxX = bx + Math.min(tileSize, width - bx);
         for (int x = bx; x < maxX; x++) {
-          int dstRow = (srcWidth - 1 - x) * srcHeight;
-          int srcIdx = by * srcWidth + x;
-          for (int y = by; y < maxY; y++, srcIdx += srcWidth) {
-            rotated[dstRow + y] = src[srcIdx];
+          int dstRow = (width - 1 - x) * height;
+          int srcIdx = (top + by) * dataWidth + left + x;
+          for (int y = by; y < maxY; y++, srcIdx += dataWidth) {
+            rotated[dstRow + y] = luminances[srcIdx];
           }
         }
+        bx = maxX;
       }
+      by = maxY;
     }
-    int newWidth = getHeight();
-    int newHeight = getWidth();
-    int newLeft = top;
-    int newTop = srcWidth - (left + getWidth());
-    return new GrayscaleLuminanceSource(rotated, srcHeight, srcWidth, newLeft, newTop, newWidth, newHeight);
+    return new GrayscaleLuminanceSource(height, width, rotated);
   }
 }

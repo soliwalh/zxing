@@ -46,6 +46,58 @@ public final class AddressBookParsedResultTestCase extends Assert {
   }
 
   @Test
+  public void testContactURLsWithUserInHostAreDropped() {
+    doTest("MECARD:N:Sean Owen;URL:http://yourbank.com@phisher.example;URL:https://example.com;;",
+           null, new String[] {"Sean Owen"}, null, null, null, null, null, null,
+           new String[] {"https://example.com"}, null, null);
+    doTest("MECARD:N:Sean Owen;URL:yourbank.com@phisher.example;;",
+           null, new String[] {"Sean Owen"}, null, null, null, null, null, null,
+           null, null, null);
+    doTest("BEGIN:VCARD\r\nN:Owen;Sean\r\nURL:http://yourbank.com@phisher.example\r\n" +
+           "URL:https://example.com\r\nEND:VCARD",
+           null, new String[] {"Sean Owen"}, null, null, null, null, null, null,
+           new String[] {"https://example.com"}, null, null);
+    doTest("BEGIN:VCARD\r\nN:Owen;Sean\r\nURL:yourbank.com@phisher.example\r\nEND:VCARD",
+           null, new String[] {"Sean Owen"}, null, null, null, null, null, null,
+           null, null, null);
+    // Scheme-less and protocol-relative forms with :// in path/query, extra slashes, or leading whitespace
+    doTest("MECARD:N:Sean Owen;URL:yourbank.com@phisher.example/?next=https://example.com;;",
+           null, new String[] {"Sean Owen"}, null, null, null, null, null, null,
+           null, null, null);
+    doTest("MECARD:N:Sean Owen;URL://yourbank.com@phisher.example/?next=https://example.com;;",
+           null, new String[] {"Sean Owen"}, null, null, null, null, null, null,
+           null, null, null);
+    doTest("MECARD:N:Sean Owen;URL:///yourbank.com@phisher.example;;",
+           null, new String[] {"Sean Owen"}, null, null, null, null, null, null,
+           null, null, null);
+    doTest("BEGIN:VCARD\r\nN:Owen;Sean\r\n" +
+           "URL;ENCODING=QUOTED-PRINTABLE:=20//yourbank.com@phisher.example\r\n" +
+           "URL:http:/\\n/yourbank.com@phisher.example\r\n" +
+           "URL:http:\\\\/yourbank.com@phisher.example\r\n" +
+           "URL:http:yourbank.com@phisher.example\r\n" +
+           "URL:yourbank.com:pass@phisher.example\r\nEND:VCARD",
+           null, new String[] {"Sean Owen"}, null, null, null, null, null, null,
+           null, null, null);
+    // Legitimate URLs with '@' outside the authority must be preserved
+    doTest("BEGIN:VCARD\r\nN:Owen;Sean\r\n" +
+           "URL:https://example.com/@user\r\n" +
+           "URL:example.com/@user\r\n" +
+           "URL:https://example.com?email=alice@example.com\r\n" +
+           "URL:https://example.com#alice@example.com\r\n" +
+           "URL:https://example.com/events?time=12:00&email=alice@example.com\r\n" +
+           "URL:example.com/path?x=foo://@\r\nEND:VCARD",
+           null, new String[] {"Sean Owen"}, null, null, null, null, null, null,
+           new String[] {
+               "https://example.com/@user",
+               "example.com/@user",
+               "https://example.com?email=alice@example.com",
+               "https://example.com#alice@example.com",
+               "https://example.com/events?time=12:00&email=alice@example.com",
+               "example.com/path?x=foo://@"
+           }, null, null);
+  }
+
+  @Test
   public void testAddressBookAU() {
     doTest("MEMORY:foo\r\nNAME1:Sean\r\nTEL1:+12125551212\r\n",
         null, new String[] {"Sean"}, null, null, null, new String[] {"+12125551212"}, null, null, null, null, "foo");
@@ -181,6 +233,36 @@ public final class AddressBookParsedResultTestCase extends Assert {
     doTest("BEGIN:VCARD\r\nTEL;HOME:\r\nTEL;WORK:10\r\nTEL:20\r\nTEL;CELL:30\r\nEND:VCARD",
            null, null, null, null, null, new String[] { "10", "20", "30" },
            new String[] { "WORK", null, "CELL" }, null, null, null, null);
+  }
+
+  @Test
+  public void testVCardGroupedProperties() {
+    AddressBookParsedResult result = parseVCard(
+        "item1.TEL;TYPE=CELL:5551234\r\nitem1.X-ABLabel:Mobile\r\n" +
+        "item2.EMAIL:owen@example.org\r\nitem2.X-ABLabel:Personal\r\n" +
+        "item3.URL:https://example.org\r\nitem3.X-ABLabel:Website\r\n" +
+        "item4.ADR:;;123 Main Street;Any Town;;;\r\nitem4.X-ABLabel:Office");
+    assertArrayEquals(new String[] {"5551234"}, result.getPhoneNumbers());
+    assertArrayEquals(new String[] {"CELL"}, result.getPhoneTypes());
+    assertArrayEquals(new String[] {"owen@example.org"}, result.getEmails());
+    assertArrayEquals(new String[] {null}, result.getEmailTypes());
+    assertArrayEquals(new String[] {"https://example.org"}, result.getURLs());
+    assertArrayEquals(new String[] {"123 Main Street\nAny Town"}, result.getAddresses());
+    assertArrayEquals(new String[] {null}, result.getAddressTypes());
+  }
+
+  @Test
+  public void testVCardMixedGroupedAndUngroupedPhones() {
+    AddressBookParsedResult result = parseVCard("TEL:111\r\nWORK-1.TEL;TYPE=WORK:222\r\nTEL:333");
+    assertArrayEquals(new String[] {"111", "222", "333"}, result.getPhoneNumbers());
+    assertArrayEquals(new String[] {null, "WORK", null}, result.getPhoneTypes());
+  }
+
+  @Test
+  public void testVCardIgnoresPhoneInNoteAndExtension() {
+    AddressBookParsedResult result = parseVCard("NOTE:See x.TEL:1 here\r\nX-TEL:1");
+    assertEquals("See x.TEL:1 here", result.getNote());
+    assertNull(result.getPhoneNumbers());
   }
 
   @Test

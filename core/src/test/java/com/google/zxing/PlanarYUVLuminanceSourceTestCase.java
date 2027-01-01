@@ -40,6 +40,47 @@ public final class PlanarYUVLuminanceSourceTestCase extends Assert {
   }
 
   @Test
+  public void testTruncatedFrameCannotBePartlyReversed() {
+    byte[] bytes = {1, 2, 3};
+    try {
+      assertThrows(IllegalArgumentException.class, () ->
+          new PlanarYUVLuminanceSource(bytes, 2, 2, 0, 0, 2, 2, true));
+    } finally {
+      assertArrayEquals(new byte[] {1, 2, 3}, bytes);
+    }
+  }
+
+  @Test
+  public void testRejectsAnUnreadableLastSample() {
+    assertThrows(IllegalArgumentException.class, () ->
+        new PlanarYUVLuminanceSource(new byte[6], 4, 3, 1, 0, 2, 2, false));
+    assertThrows(IllegalArgumentException.class, () ->
+        new PlanarYUVLuminanceSource(new byte[5], Integer.MAX_VALUE, 4, 0, 2, 1, 1, false));
+    assertThrows(IllegalArgumentException.class, () ->
+        new PlanarYUVLuminanceSource(new byte[5], Integer.MIN_VALUE, 1, 1, 0, 1, 1, false));
+    assertThrows(IllegalArgumentException.class, () ->
+        new PlanarYUVLuminanceSource(null, 1, 1, 0, 0, 1, 1, false));
+  }
+
+  @Test
+  public void testPartialFrameNeedsOnlyTheVisibleSpan() {
+    byte[] bytes = {0, 1, 2, 3, 4, 5, 6};
+    LuminanceSource source = new PlanarYUVLuminanceSource(bytes, 4, 3, 1, 0, 2, 2, true);
+    assertArrayEquals(new byte[] {0, 2, 1, 3, 4, 6, 5}, bytes);
+    assertArrayEquals(new byte[] {2, 1, 6, 5}, source.getMatrix());
+    assertArrayEquals(new byte[] {1, 5}, source.crop(1, 0, 1, 2).getMatrix());
+  }
+
+  @Test
+  public void testEmptyViewDoesNotReadAnAbsentStride() {
+    PlanarYUVLuminanceSource source =
+        new PlanarYUVLuminanceSource(new byte[0], 6, 7, 4, 3, 0, 2, true);
+    assertArrayEquals(new byte[0], source.getRow(1, null));
+    assertArrayEquals(new byte[0], source.getMatrix());
+    assertArrayEquals(new int[0], source.renderThumbnail());
+  }
+
+  @Test
   public void testNestedCropUsesCurrentView() {
     LuminanceSource source =
         new PlanarYUVLuminanceSource(new byte[9], 3, 3, 0, 0, 3, 3, false);

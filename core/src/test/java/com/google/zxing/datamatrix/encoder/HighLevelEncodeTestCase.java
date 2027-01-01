@@ -16,6 +16,7 @@
 
 package com.google.zxing.datamatrix.encoder;
 
+import com.google.zxing.Dimension;
 import junit.framework.ComparisonFailure;
 import org.junit.Assert;
 import org.junit.Test;
@@ -259,6 +260,43 @@ public final class HighLevelEncodeTestCase extends Assert {
     assertEndsWith("146 40 190 87", visualized);
   }
 
+  @Test
+  public void testBase256MaxLengthBoundary() {
+    StringBuilder binary1556 = new StringBuilder(1562);
+    for (int i = 0; i < 1556; i++) {
+      binary1556.append('\u00E9');
+    }
+    // 1556 bytes alone fits in the 144x144 symbol (1558 codewords) using 1-byte length 0 (randomized to 44 at pos 2)
+    String encoded1556 = HighLevelEncoder.encodeHighLevel(binary1556.toString());
+    assertEquals(1558, encoded1556.length());
+    assertEquals(231, encoded1556.charAt(0));
+    assertEquals(44, encoded1556.charAt(1));
+
+    // With trailing digits, Base 256 switches back to ASCII at dataCount == 1556 with hasMoreCharacters() == true,
+    // requiring a 2-byte length field (1559 codewords > 1558) and throwing IllegalArgumentException.
+    binary1556.append("000000");
+    try {
+      HighLevelEncoder.encodeHighLevel(binary1556.toString());
+      fail("Expected IllegalArgumentException for message exceeding max Base 256 capacity");
+    } catch (IllegalArgumentException expected) {
+      assertTrue(expected.getMessage().contains("1559"));
+    }
+
+    // Same 2-byte length sizing check below the 1558 ceiling: 278 bytes fits in 64x64 (280 codewords) with length 0,
+    // while 278 bytes + trailing digits requires 281 codewords before encoding the digits.
+    String binary278 = binary1556.substring(0, 278);
+    Dimension max64 = new Dimension(64, 64);
+    String encoded278 = HighLevelEncoder.encodeHighLevel(binary278, SymbolShapeHint.FORCE_NONE, null, max64);
+    assertEquals(280, encoded278.length());
+    assertEquals(44, encoded278.charAt(1));
+    try {
+      HighLevelEncoder.encodeHighLevel(binary278 + "000000", SymbolShapeHint.FORCE_NONE, null, max64);
+      fail("Expected IllegalArgumentException when 2-byte Base 256 length exceeds maxSize");
+    } catch (IllegalArgumentException expected) {
+      assertTrue(expected.getMessage().contains("281"));
+    }
+  }
+
   private static String createBinaryMessage(int len) {
     StringBuilder sb = new StringBuilder();
     sb.append("\u00ABäöüéàá-");
@@ -299,7 +337,46 @@ public final class HighLevelEncodeTestCase extends Assert {
   public void testHelloWorld() {
 
     String visualized = encodeHighLevel("Hello World!");
-    assertEquals("73 239 116 130 175 123 148 64 158 233 254 34", visualized);
+    // Unlatches on a triplet boundary before "ld!" instead of padding with Shift 1 before 254 (ISO/IEC 16022 §5.2.5.2)
+    assertEquals("73 239 116 130 175 123 148 64 254 109 101 34", visualized);
+  }
+
+  @Test
+  public void testC40AndTextEODBacktrackingNoDanglingShift() {
+    // 2-value char from rest == 1 landing on rest == 2 must continue backtracking to a triplet boundary
+    assertEquals("230 91 11 91 11 91 11 254 66 66 34 129", encodeHighLevel("AIMAIMAIMAA!"));
+    assertEquals("239 91 11 91 11 91 11 254 98 98 34 129", encodeHighLevel("aimaimaimaa!"));
+    // 3-value extended ASCII char from rest == 2 landing on rest == 2
+    assertEquals("230 91 11 91 11 91 11 254 66 66 235 66", encodeHighLevel("AIMAIMAIMAA\u00C1"));
+    // Landing on rest == 2 with available == 2 after backtracking still has remaining chars, so must not pad Shift 1
+    assertEquals("142 230 91 11 91 11 254 66 66 34", encodeHighLevel("12AIMAIMAA!"));
+    assertEquals("142 230 91 11 91 11 254 66 66 235 66 129", encodeHighLevel("12AIMAIMAA\u00C1"));
+  }
+
+  @Test
+  public void testForceC40BacktrackDoesNotBloatOrFailSymbolSize() {
+    // Backtracking to 0 in encodeMaximal: pre-backtrack length needs 9 codewords, backtracked fits in 8 (14x14)
+    String encoded = HighLevelEncoder.encodeHighLevel("\u00E1\u00E1\u00C1!", SymbolShapeHint.FORCE_NONE,
+        null, null, true);
+    assertEquals(8, encoded.length());
+    String constrained = HighLevelEncoder.encodeHighLevel("\u00E1\u00E1\u00C1!", SymbolShapeHint.FORCE_NONE,
+        null, new Dimension(14, 14), true);
+    assertEquals(8, constrained.length());
+
+    // Backtracking to a non-zero triplet boundary: pre-backtrack needs 15 codewords, backtracked fits in 12 (16x16)
+    encoded = HighLevelEncoder.encodeHighLevel("AAA\u00E1\u00E1\u00C1\u00C1\u00C1!", SymbolShapeHint.FORCE_NONE,
+        null, null, true);
+    assertEquals(12, encoded.length());
+    constrained = HighLevelEncoder.encodeHighLevel("AAA\u00E1\u00E1\u00C1\u00C1\u00C1!", SymbolShapeHint.FORCE_NONE,
+        null, new Dimension(16, 16), true);
+    assertEquals(12, constrained.length());
+
+    // GS1 + FORCE_C40: pre-backtrack needs 4 codewords, backtracked fits in 3 (10x10)
+    encoded = HighLevelEncoder.encodeHighLevel("00!", SymbolShapeHint.FORCE_NONE, null, null, true, true);
+    assertEquals("232 130 34", visualize(encoded));
+    constrained = HighLevelEncoder.encodeHighLevel("00!", SymbolShapeHint.FORCE_NONE,
+        null, new Dimension(10, 10), true, true);
+    assertEquals("232 130 34", visualize(constrained));
   }
 
   @Test

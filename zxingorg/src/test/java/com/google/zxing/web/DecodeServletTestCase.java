@@ -27,6 +27,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,6 +37,9 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Timer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.Part;
@@ -82,7 +86,7 @@ public final class DecodeServletTestCase extends Assert {
   public void testLoadBlockedURLSubstringsSkipsBlankLines() throws Exception {
     Path temp = Files.createTempFile("blocklist", ".txt");
     try {
-      Files.write(temp, Arrays.asList("bad.example", "", "   ", "evil.example"), StandardCharsets.UTF_8);
+      Files.write(temp, Arrays.asList("BAD.Example", "", "   ", "evil.example"), StandardCharsets.UTF_8);
       assertEquals(Arrays.asList("bad.example", "evil.example"),
           DecodeServlet.loadBlockedURLSubstrings(temp.toUri().toURL()));
       Files.write(temp, Collections.singletonList("   "), StandardCharsets.UTF_8);
@@ -90,6 +94,73 @@ public final class DecodeServletTestCase extends Assert {
           DecodeServlet.loadBlockedURLSubstrings(temp.toUri().toURL()));
     } finally {
       Files.deleteIfExists(temp);
+    }
+  }
+
+  @Test
+  public void testBlockedURLCaseInsensitive() {
+    assertTrue(DecodeServlet.isBlockedURL("http://EVIL.EXAMPLE/img.png",
+        Collections.singletonList("evil.example")));
+    assertFalse(DecodeServlet.isBlockedURL("http://good.example/img.png",
+        Collections.singletonList("evil.example")));
+  }
+
+  @Test
+  public void testTimeout() throws Exception {
+    MockServletConfig config = new MockServletConfig();
+    config.addInitParameter("maxAccessPerTime", "100");
+    config.addInitParameter("accessTimeSec", "100");
+    config.addInitParameter("maxEntries", "100");
+    config.addInitParameter("timeoutSec", "1");
+    DecodeServlet servlet = new DecodeServlet();
+    servlet.init(config);
+    try {
+      MockHttpServletResponse response = new MockHttpServletResponse();
+      servlet.executeWithTimeout(() -> {
+        Thread.sleep(2000);
+        return DecodeServlet.DecodeOutcome.error("notfound");
+      }, new MockHttpServletRequest(), response);
+      assertEquals(HttpServletResponse.SC_REQUEST_TIMEOUT, response.getStatus());
+      assertEquals(MediaType.PLAIN_TEXT_UTF_8.toString(), response.getContentType());
+    } finally {
+      servlet.destroy();
+    }
+  }
+
+  @Test
+  public void testRejectsWhenPoolFull() throws Exception {
+    MockServletConfig config = new MockServletConfig();
+    config.addInitParameter("maxAccessPerTime", "100");
+    config.addInitParameter("accessTimeSec", "100");
+    config.addInitParameter("maxEntries", "100");
+    config.addInitParameter("maxConcurrent", "1");
+    DecodeServlet servlet = new DecodeServlet();
+    servlet.init(config);
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    Thread first = new Thread(() -> {
+      try {
+        servlet.executeWithTimeout(() -> {
+          started.countDown();
+          release.await(5, TimeUnit.SECONDS);
+          return DecodeServlet.DecodeOutcome.error("notfound");
+        }, new MockHttpServletRequest(), new MockHttpServletResponse());
+      } catch (Exception ignored) {
+        // ignored
+      }
+    });
+    first.start();
+    try {
+      assertTrue(started.await(5, TimeUnit.SECONDS));
+      MockHttpServletRequest secondRequest = new MockHttpServletRequest();
+      secondRequest.setParameter("u", IMAGE_DATA_URI);
+      MockHttpServletResponse secondResponse = new MockHttpServletResponse();
+      servlet.doGet(secondRequest, secondResponse);
+      assertEquals(HttpServletResponse.SC_SERVICE_UNAVAILABLE, secondResponse.getStatus());
+    } finally {
+      release.countDown();
+      first.join(5000);
+      servlet.destroy();
     }
   }
 
@@ -110,7 +181,9 @@ public final class DecodeServletTestCase extends Assert {
 
   @Test
   public void testHostAndAddressValidation() throws Exception {
-    assertEquals("localhost", DecodeServlet.normalizeHost("LOCALHOST."));
+    assertEquals("localhost", DecodeServlet.normalizeHost("LOCALHOST"));
+    assertNull(DecodeServlet.normalizeHost("LOCALHOST."));
+    assertNull(DecodeServlet.normalizeHost("example.com."));
     assertEquals("::1", DecodeServlet.normalizeHost("[::1]"));
     assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("127.0.0.1")));
     assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("127.1.2.3")));
@@ -125,6 +198,99 @@ public final class DecodeServletTestCase extends Assert {
   }
 
   @Test
+  public void testPortValidationAndNormalizedURI() throws Exception {
+    assertTrue(DecodeServlet.isAllowedPort("http", -1));
+    assertTrue(DecodeServlet.isAllowedPort("http", 80));
+    assertFalse(DecodeServlet.isAllowedPort("http", 443));
+    assertFalse(DecodeServlet.isAllowedPort("http", 8080));
+    assertTrue(DecodeServlet.isAllowedPort("https", -1));
+    assertTrue(DecodeServlet.isAllowedPort("https", 443));
+    assertFalse(DecodeServlet.isAllowedPort("https", 80));
+    assertFalse(DecodeServlet.isAllowedPort("https", 8443));
+
+    URI original = new URI("HTTPS://user@EXAMPLE.COM/my%20qr.png?a=1%262#frag");
+    URI normalized = DecodeServlet.buildNormalizedURI("https", "example.com", -1, original);
+    assertEquals("https://example.com/my%20qr.png?a=1%262", normalized.toString());
+    assertEquals("example.com", normalized.toURL().getHost());
+
+    URI ipv6 = new URI("http://[2001:4860:4860::8888]:80/qr.png");
+    URI normalizedIPv6 = DecodeServlet.buildNormalizedURI("http", "2001:4860:4860::8888", 80, ipv6);
+    assertEquals("http://[2001:4860:4860::8888]:80/qr.png", normalizedIPv6.toString());
+  }
+
+  @Test
+  public void testDoGetRejectsTrailingDotAndDisallowedPort() throws Exception {
+    DecodeServlet servlet = new DecodeServlet();
+    MockServletConfig config = new MockServletConfig();
+    config.addInitParameter("maxAccessPerTime", "100");
+    config.addInitParameter("accessTimeSec", "100");
+    config.addInitParameter("maxEntries", "100");
+    servlet.init(config);
+    try {
+      for (String uri : Arrays.asList(
+          "http://example.com./qr.png",
+          "http://example.com:8080/qr.png",
+          "http://example.com:443/qr.png",
+          "https://example.com:80/qr.png")) {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setParameter("u", uri);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        servlet.doGet(request, response);
+        assertEquals(uri, HttpServletResponse.SC_FORBIDDEN, response.getStatus());
+      }
+    } finally {
+      servlet.destroy();
+    }
+  }
+
+  @Test
+  public void testResolvedIPRateLimiting() throws Exception {
+    Timer timer = new Timer("testResolvedIPRateLimiting", true);
+    try {
+      DoSTracker tracker = new DoSTracker(timer, "test", 2, 60_000L, 100, null);
+      InetAddress[] sharedIP = {InetAddress.getByName("8.8.8.8")};
+      assertFalse(DecodeServlet.isAnyAddressBanned(tracker, "a.example.com", sharedIP));
+      assertFalse(DecodeServlet.isAnyAddressBanned(tracker, "b.example.com", sharedIP));
+      assertTrue(DecodeServlet.isAnyAddressBanned(tracker, "c.example.com", sharedIP));
+
+      // IP literal already tracked via normalizedHost should not be double-counted
+      InetAddress[] literalIP = {InetAddress.getByName("9.9.9.9")};
+      assertFalse(tracker.isBanned("9.9.9.9"));
+      assertFalse(DecodeServlet.isAnyAddressBanned(tracker, "9.9.9.9", literalIP));
+      assertFalse(tracker.isBanned("9.9.9.9"));
+      assertFalse(DecodeServlet.isAnyAddressBanned(tracker, "9.9.9.9", literalIP));
+      assertTrue(tracker.isBanned("9.9.9.9"));
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  @Test
+  public void testIPv6AddressValidation() throws Exception {
+    // Non-global / embedded-IPv4 prefixes outside 2000::/3
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("64:ff9b::169.254.169.254")));
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("64:ff9b:1::127.0.0.1")));
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("::ffff:0:127.0.0.1")));
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("::127.0.0.1")));
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("100::1")));
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("4000::1")));
+    // Excluded transition and special-use prefixes within 2000::/3
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("2002:7f00:1::")));
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("2001::1")));
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("2001:db8::1")));
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("2001:2::1")));
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("2001:10::1")));
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("2001:1f::1")));
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("2001:20::1")));
+    assertFalse(DecodeServlet.isPublicAddress(InetAddress.getByName("2001:2f::1")));
+    // Legitimate global unicast IPv6 addresses
+    assertTrue(DecodeServlet.isPublicAddress(InetAddress.getByName("2001:4860:4860::8888")));
+    assertTrue(DecodeServlet.isPublicAddress(InetAddress.getByName("2606:4700:4700::1111")));
+    assertTrue(DecodeServlet.isPublicAddress(InetAddress.getByName("2001:2:1::1")));
+    assertTrue(DecodeServlet.isPublicAddress(InetAddress.getByName("2001:30::1")));
+  }
+
+  @Test
   public void testProcessStreamRejectsHugeDimensionsBeforeDecode() throws Exception {
     // Valid PNG header declaring 10000x10000 pixels (100 MP > MAX_PIXELS) with no real pixel payload
     byte[] pngHeader = {
@@ -135,9 +301,8 @@ public final class DecodeServletTestCase extends Assert {
         1, 0, 0, 0, 0,    // 1-bit grayscale
         0, 0, 0, 0        // dummy CRC
     };
-    MockHttpServletResponse response = new MockHttpServletResponse();
-    DecodeServlet.processStream(new ByteArrayInputStream(pngHeader), new MockHttpServletRequest(), response);
-    assertEquals(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, response.getStatus());
+    DecodeServlet.DecodeOutcome outcome = DecodeServlet.processStream(new ByteArrayInputStream(pngHeader));
+    assertEquals(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, outcome.getErrorStatus());
   }
 
   @Test
@@ -247,6 +412,42 @@ public final class DecodeServletTestCase extends Assert {
       MockHttpServletResponse response = new MockHttpServletResponse();
       servlet.doGet(request, response);
       assertEquals(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, response.getStatus());
+    } finally {
+      servlet.destroy();
+    }
+  }
+  @Test
+  public void testSlowStreamIsAbortedAtDeadline() throws Exception {
+    DecodeServlet servlet = new DecodeServlet();
+    MockServletConfig config = new MockServletConfig();
+    config.addInitParameter("maxAccessPerTime", "100");
+    config.addInitParameter("accessTimeSec", "100");
+    config.addInitParameter("maxEntries", "100");
+    servlet.init(config);
+    // Simulates a slow-trickle response: read() blocks (ignoring interrupts) until the stream is closed
+    CountDownLatch closed = new CountDownLatch(1);
+    InputStream blockingStream = new InputStream() {
+      @Override
+      public int read() throws IOException {
+        try {
+          closed.await();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+        throw new IOException("closed");
+      }
+
+      @Override
+      public void close() {
+        closed.countDown();
+      }
+    };
+    try {
+      long start = System.nanoTime();
+      long deadline = start + TimeUnit.MILLISECONDS.toNanos(300);
+      assertNull(servlet.processStreamBeforeDeadline(blockingStream, deadline));
+      assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 5000);
+      assertEquals(0, closed.getCount());
     } finally {
       servlet.destroy();
     }

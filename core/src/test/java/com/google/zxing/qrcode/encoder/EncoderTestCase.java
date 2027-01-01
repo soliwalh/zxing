@@ -20,6 +20,8 @@ import com.google.zxing.EncodeHintType;
 import com.google.zxing.WriterException;
 import com.google.zxing.common.BitArray;
 import com.google.zxing.common.StringUtils;
+import com.google.zxing.qrcode.QRCodeWriter;
+import com.google.zxing.qrcode.decoder.Decoder;
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 import com.google.zxing.qrcode.decoder.Mode;
 import com.google.zxing.qrcode.decoder.Version;
@@ -981,6 +983,92 @@ public final class EncoderTestCase extends Assert {
       fail("Expected WriterException for oversized input");
     } catch (WriterException expected) {
       // expected
+    }
+  }
+
+  @Test
+  public void testMinimalEncoderGS1WithECI() throws Exception {
+    // Previously selected Version 27 and Version 10 due to unaccounted 12-bit default ECI in GS1 DP
+    // and comparing version buckets by raw bit size instead of QR version.
+    MinimalEncoder.ResultList alphaEci =
+        MinimalEncoder.encode("ABCDEF\u0150", null, null, true, ErrorCorrectionLevel.L);
+    assertEquals(1, alphaEci.getVersion().getVersionNumber());
+    assertEquals("ECI(ISO-8859-2),FNC1_FIRST_POSITION(),BYTE(ABCDEF.)", alphaEci.toString());
+
+    MinimalEncoder.ResultList numEci =
+        MinimalEncoder.encode("123\u0150", null, null, true, ErrorCorrectionLevel.L);
+    assertEquals(1, numEci.getVersion().getVersionNumber());
+    assertEquals("ECI(ISO-8859-2),FNC1_FIRST_POSITION(),BYTE(123.)", numEci.toString());
+
+    // Previously threw WriterException on fixed QR_VERSION=1, L=H (chose 80-bit path over 68-bit ECI-first path)
+    Map<EncodeHintType,Object> hints = new EnumMap<>(EncodeHintType.class);
+    hints.put(EncodeHintType.QR_COMPACT, Boolean.TRUE);
+    hints.put(EncodeHintType.GS1_FORMAT, Boolean.TRUE);
+    hints.put(EncodeHintType.QR_VERSION, 1);
+    QRCode fixedV1 = Encoder.encode("123\u0150\u0150", ErrorCorrectionLevel.H, hints);
+    assertEquals(1, fixedV1.getVersion().getVersionNumber());
+    com.google.zxing.common.BitMatrix matrix =
+        com.google.zxing.qrcode.QRCodeWriter.renderResult(fixedV1, 0, 0, 4);
+    assertEquals("123\u0150\u0150", new com.google.zxing.qrcode.QRCodeReader()
+        .decode(new com.google.zxing.BinaryBitmap(new com.google.zxing.common.HybridBinarizer(
+            new com.google.zxing.RGBLuminanceSource(matrix.getWidth(), matrix.getHeight(), toPixels(matrix)))))
+        .getText());
+
+    // Non-ECI prefix followed by multiple ECIs should incur the 12-bit default ECI cost only once
+    MinimalEncoder.ResultList multiEci =
+        MinimalEncoder.encode("1234567890\u0150\u0150\u015C\u015C", null, null, true, ErrorCorrectionLevel.L);
+    assertEquals(1, multiEci.getVersion().getVersionNumber());
+    assertEquals("ECI(ISO-8859-1),FNC1_FIRST_POSITION(),NUMERIC(1234567890)," +
+        "ECI(ISO-8859-2),BYTE(..),ECI(ISO-8859-3),BYTE(..)", multiEci.toString());
+
+    // DP must preserve ECI-already-emitted state separately from no-ECI state at ISO-8859-1
+    MinimalEncoder.ResultList stateSplit =
+        MinimalEncoder.encode("\u30A2a\u30A2\u00F1\u00F1\u00F1\u00F1\u00F1\u0150",
+            null, null, true, ErrorCorrectionLevel.L);
+    assertEquals(2, stateSplit.getVersion().getVersionNumber());
+    assertEquals("ECI(Shift_JIS),FNC1_FIRST_POSITION(),BYTE(.a.)," +
+        "ECI(ISO-8859-1),BYTE(.....),ECI(ISO-8859-2),BYTE(.)", stateSplit.toString());
+  }
+
+  @Test
+  public void testGS1SeparatorConsistencyAcrossModes() throws Exception {
+    String[][] gs1Cases = {
+        {"100001%11171218", "100001\u001D11171218"},
+        {"0101234567890128%10abc%21XYZ", "0101234567890128\u001D10abc\u001D21XYZ"},
+        {"0101234567890128%1050%%OFF", "0101234567890128\u001D1050%OFF"},
+        {"0101234567890128%1050%%off", "0101234567890128\u001D1050%off"},
+        {"0101234567890128\u001D1050%%OFF", "0101234567890128\u001D1050%OFF"},
+        {"A%%x", "A%x"},
+        {"ABCDEFG%%a", "ABCDEFG%a"},
+        {"A%%%x", "A%\u001Dx"},
+        {"A%%%%x", "A%%x"},
+        {"\u0150%%\u015C%a", "\u0150%\u015C\u001Da"},
+    };
+
+    Decoder decoder = new Decoder();
+    for (boolean compact : new boolean[] {false, true}) {
+      Map<EncodeHintType,Object> hints = new EnumMap<>(EncodeHintType.class);
+      hints.put(EncodeHintType.GS1_FORMAT, Boolean.TRUE);
+      if (compact) {
+        hints.put(EncodeHintType.QR_COMPACT, Boolean.TRUE);
+      }
+      for (String[] testCase : gs1Cases) {
+        QRCode code = Encoder.encode(testCase[0], ErrorCorrectionLevel.L, hints);
+        String decoded = decoder.decode(QRCodeWriter.renderResult(code, 0, 0, 0)).getText();
+        assertEquals("compact=" + compact + " input=" + testCase[0], testCase[1], decoded);
+      }
+    }
+
+    // Without GS1_FORMAT, '%' and "%%" remain literal in both standard and compact modes
+    String literal = "0101234567890128%10abc%%21XYZ";
+    for (boolean compact : new boolean[] {false, true}) {
+      Map<EncodeHintType,Object> hints = new EnumMap<>(EncodeHintType.class);
+      if (compact) {
+        hints.put(EncodeHintType.QR_COMPACT, Boolean.TRUE);
+      }
+      QRCode code = Encoder.encode(literal, ErrorCorrectionLevel.L, hints);
+      String decoded = decoder.decode(QRCodeWriter.renderResult(code, 0, 0, 0)).getText();
+      assertEquals(literal, decoded);
     }
   }
 

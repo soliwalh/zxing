@@ -1,0 +1,108 @@
+/*
+ * Copyright 2026 ZXing authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.google.zxing;
+
+import org.junit.Assert;
+import org.junit.Test;
+
+import java.awt.image.BufferedImage;
+
+/** Keeps the core image fixture consistent with the JavaSE source. */
+public final class BufferedImageLuminanceSourceTestCase extends Assert {
+
+  @Test
+  public void testQuarterTurnOfColorCropRetainsAlphaAndOffsets() {
+    BufferedImage image = new BufferedImage(7, 6, BufferedImage.TYPE_INT_ARGB);
+    image.setRGB(3, 2, 0xFF000000);
+    image.setRGB(4, 2, 0xFF555555);
+    image.setRGB(3, 3, 0xFF333333);
+    image.setRGB(4, 3, 0x00000000);
+    LuminanceSource crop = new BufferedImageLuminanceSource(image, 2, 1, 4, 4).crop(1, 1, 2, 2);
+    assertArrayEquals(new byte[] {85, -1, 0, 51}, crop.rotateCounterClockwise().getMatrix());
+    assertArrayEquals(new byte[] {-1, 51}, crop.rotateCounterClockwise().crop(1, 0, 1, 2).getMatrix());
+  }
+
+  @Test
+  public void testQuarterTurnOfEmptyColorView() {
+    BufferedImage image = new BufferedImage(3, 5, BufferedImage.TYPE_INT_RGB);
+    LuminanceSource rotated = new BufferedImageLuminanceSource(image, 3, 1, 0, 4).rotateCounterClockwise();
+    assertEquals(4, rotated.getWidth());
+    assertEquals(0, rotated.getHeight());
+    assertArrayEquals(new byte[0], rotated.getMatrix());
+  }
+
+  @Test
+  public void testConstructorChecksBoundsBeforeConverting() {
+    for (int type : new int[] {BufferedImage.TYPE_BYTE_GRAY, BufferedImage.TYPE_INT_RGB}) {
+      BufferedImage image = new BufferedImage(3, 3, type);
+      assertThrows(IllegalArgumentException.class, () ->
+          new BufferedImageLuminanceSource(image, 1, 0, Integer.MAX_VALUE, 1));
+      assertThrows(IllegalArgumentException.class, () ->
+          new BufferedImageLuminanceSource(image, 0, -1, 1, 1));
+    }
+  }
+
+  @Test
+  public void testRotationIgnoresPixelsOutsideCrop() {
+    BufferedImage image = new BufferedImage(6, 5, BufferedImage.TYPE_BYTE_GRAY);
+    LuminanceSource crop = new BufferedImageLuminanceSource(image).crop(1, 1, 4, 3).crop(1, 1, 2, 1);
+    image.getRaster().setSample(2, 2, 0, 73);
+    image.getRaster().setSample(3, 2, 0, 29);
+    byte[] before = crop.rotateCounterClockwise45().getMatrix();
+    for (int y = 0; y < image.getHeight(); y++) {
+      for (int x = 0; x < image.getWidth(); x++) {
+        if (y != 2 || x < 2 || x > 3) {
+          image.getRaster().setSample(x, y, 0, 255);
+        }
+      }
+    }
+    assertArrayEquals(before, crop.rotateCounterClockwise45().getMatrix());
+    LuminanceSource tight = new BufferedImageLuminanceSource(image.getSubimage(2, 2, 2, 1));
+    assertArrayEquals(before, tight.rotateCounterClockwise45().getMatrix());
+  }
+
+  @Test
+  public void testSinglePixelSurvivesRotation() {
+    BufferedImage image = new BufferedImage(1, 1, BufferedImage.TYPE_BYTE_GRAY);
+    image.getRaster().setSample(0, 0, 0, 99);
+    LuminanceSource rotated = new BufferedImageLuminanceSource(image).rotateCounterClockwise45();
+    assertEquals(1, rotated.getWidth());
+    assertEquals(1, rotated.getHeight());
+    assertArrayEquals(new byte[] {99}, rotated.getMatrix());
+  }
+
+  @Test
+  public void testRotationKeepsCenterAndTurnsCounterClockwise() {
+    BufferedImage image = new BufferedImage(3, 3, BufferedImage.TYPE_BYTE_GRAY);
+    image.getRaster().setSample(1, 1, 0, 46);
+    image.getRaster().setSample(2, 1, 0, 89);
+    LuminanceSource rotated = new BufferedImageLuminanceSource(image).rotateCounterClockwise45();
+    assertEquals(3, rotated.getWidth());
+    assertEquals(3, rotated.getHeight());
+    assertEquals(46, rotated.getRow(1, null)[1]);
+    assertEquals(89, rotated.getRow(0, null)[2]);
+  }
+
+  @Test
+  public void testEmptyCropStaysEmptyAfterRotation() {
+    BufferedImage image = new BufferedImage(5, 5, BufferedImage.TYPE_BYTE_GRAY);
+    LuminanceSource source = new BufferedImageLuminanceSource(image);
+    assertEquals(0, source.crop(1, 1, 0, 3).rotateCounterClockwise45().getWidth());
+    assertEquals(0, source.crop(1, 1, 3, 0).rotateCounterClockwise45().getHeight());
+  }
+
+}

@@ -92,6 +92,94 @@ public final class CalendarParsedResultTestCase extends Assert {
   }
 
   @Test
+  public void testNominalAndElapsedDurationsAcrossDST() {
+    TimeZone previous = TimeZone.getDefault();
+    try {
+      TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"));
+      doTest("BEGIN:VEVENT\r\nDTSTART:20260307T120000\r\nDURATION:P1D\r\nEND:VEVENT",
+          null, null, null, "20260307T170000Z", "20260308T160000Z");
+      doTest("BEGIN:VEVENT\r\nDTSTART:20261031T120000\r\nDURATION:P1D\r\nEND:VEVENT",
+          null, null, null, "20261031T160000Z", "20261101T170000Z");
+      doTest("BEGIN:VEVENT\r\nDTSTART:20260302T120000\r\nDURATION:P1W\r\nEND:VEVENT",
+          null, null, null, "20260302T170000Z", "20260309T160000Z");
+      doTest("BEGIN:VEVENT\r\nDTSTART:20260307T120000\r\nDURATION:P1DT2H\r\nEND:VEVENT",
+          null, null, null, "20260307T170000Z", "20260308T180000Z");
+      doTest("BEGIN:VEVENT\r\nDTSTART:20260307T120000\r\nDURATION:PT24H\r\nEND:VEVENT",
+          null, null, null, "20260307T170000Z", "20260308T170000Z");
+      doTest("BEGIN:VEVENT\r\nDTSTART:20260307T120000Z\r\nDURATION:P1D\r\nEND:VEVENT",
+          null, null, null, "20260307T120000Z", "20260308T120000Z");
+      doTest("BEGIN:VEVENT\r\nDTSTART:20260101T013000\r\nDURATION:P304D\r\nEND:VEVENT",
+          null, null, null, "20260101T063000Z", "20261101T053000Z");
+      doTest("BEGIN:VEVENT\r\nDTSTART:20260307T023000\r\nDURATION:P1D\r\nEND:VEVENT",
+          null, null, null, "20260307T073000Z", "20260308T073000Z");
+    } finally {
+      TimeZone.setDefault(previous);
+    }
+  }
+
+  @Test
+  public void testTimeZoneID() {
+    TimeZone defaultTimeZone = TimeZone.getDefault();
+    try {
+      for (String zone : new String[] {"GMT", "America/New_York", "Asia/Tokyo"}) {
+        TimeZone.setDefault(TimeZone.getTimeZone(zone));
+        // Summer time in Berlin; start and end in different zones
+        doTest("BEGIN:VEVENT\r\n" +
+               "DTSTART;TZID=Europe/Berlin:20260704T180000\r\n" +
+               "DTEND;VALUE=DATE-TIME;tzid=\"Europe/London\":20260704T180000\r\n" +
+               "END:VEVENT",
+               null, null, null, "20260704T160000Z", "20260704T170000Z");
+        // Winter time, with a duration
+        doTest("BEGIN:VEVENT\r\n" +
+               "DTSTART;TZID=Europe/Berlin:20260104T180000\r\n" +
+               "DURATION:PT1H\r\n" +
+               "END:VEVENT",
+               null, null, null, "20260104T170000Z", "20260104T180000Z");
+        // A day later is the same time of day in Berlin, where the clocks went forward in between
+        doTest("BEGIN:VEVENT\r\n" +
+               "DTSTART;TZID=Europe/Berlin:20260328T120000\r\n" +
+               "DURATION:P1D\r\n" +
+               "END:VEVENT",
+               null, null, null, "20260328T110000Z", "20260329T100000Z");
+        // A local time that was skipped in Berlin is rejected, wherever the device is
+        assertSame(ParsedResultType.TEXT, ResultParser.parseResult(new Result("BEGIN:VEVENT\r\n" +
+            "DTSTART;TZID=Europe/Berlin:20260329T023000\r\n" +
+            "END:VEVENT", null, null, BarcodeFormat.QR_CODE)).getType());
+        // Year 10000 in UTC
+        doTest("BEGIN:VEVENT\r\n" +
+               "DTSTART;TZID=America/New_York:99991231T235959\r\n" +
+               "END:VEVENT",
+               null, null, null, "100000101T045959Z", null);
+        // A UTC time and a date have no use for a time zone
+        doTest("BEGIN:VEVENT\r\n" +
+               "DTSTART;TZID=Europe/Berlin:20260704T180000Z\r\n" +
+               "END:VEVENT",
+               null, null, null, "20260704T180000Z", null);
+        doTest("BEGIN:VEVENT\r\n" +
+               "DTSTART;TZID=Europe/Berlin;VALUE=DATE:20260704\r\n" +
+               "END:VEVENT",
+               null, null, null, "20260704T000000Z", null);
+      }
+      // A time zone that Java does not know: still local time, here in Tokyo
+      doTest("BEGIN:VEVENT\r\n" +
+             "DTSTART;TZID=My Time Zone:20260704T180000\r\n" +
+             "END:VEVENT",
+             null, null, null, "20260704T090000Z", null);
+      // Java takes this for Chicago, but it is also used for China: also still local time
+      doTest("BEGIN:VEVENT\r\n" +
+             "DTSTART;TZID=CST:20260704T180000\r\n" +
+             "END:VEVENT",
+             null, null, null, "20260704T090000Z", null);
+      doTest("BEGIN:VEVENT\r\n" +
+             "DTSTART;TZID=UTC:20260704T180000\r\n" +
+             "END:VEVENT",
+             null, null, null, "20260704T180000Z", null);
+    } finally {
+      TimeZone.setDefault(defaultTimeZone);
+    }
+  }
+
+  @Test
   public void testNoVCalendar() {
     doTest(
         "BEGIN:VEVENT\r\n" +
@@ -255,8 +343,8 @@ public final class CalendarParsedResultTestCase extends Assert {
            "Meeting with a friend\nlook at homepage first\n\n\n  \n",
            "Summary line",
            "Location, with, escaped, commas",
-           "20111110T110000Z",
-           "20111110T120000Z");
+           "20111110T100000Z",
+           "20111110T110000Z");
   }
 
   @Test

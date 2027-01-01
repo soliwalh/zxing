@@ -45,8 +45,13 @@ final class GeneralAppIdDecoder {
   }
 
   String decodeAllCodes(StringBuilder buff, int initialPosition) throws NotFoundException, FormatException {
+    return decodeAllCodes(buff, initialPosition, null);
+  }
+
+  String decodeAllCodes(StringBuilder buff, int initialPosition, String initialRemaining)
+      throws NotFoundException, FormatException {
     int currentPosition = initialPosition;
-    String remaining = null;
+    String remaining = initialRemaining;
     do {
       DecodedInformation info = this.decodeGeneralPurposeField(currentPosition, remaining);
       String parsedFields = FieldParser.parseFieldsInGeneralPurpose(info.getNewString());
@@ -215,7 +220,7 @@ final class GeneralAppIdDecoder {
     return new BlockParsedResult();
   }
 
-  private BlockParsedResult parseAlphaBlock() {
+  private BlockParsedResult parseAlphaBlock() throws FormatException {
     while (isStillAlpha(current.getPosition())) {
       DecodedChar alpha = decodeAlphanumeric(current.getPosition());
       current.setPosition(alpha.getNewPosition());
@@ -262,13 +267,8 @@ final class GeneralAppIdDecoder {
       return true;
     }
 
-    if (pos + 8 > this.information.getSize()) {
-      return false;
-    }
-
-    int eightBitValue = extractNumericValueFromBitArray(pos, 8);
-    return eightBitValue >= 232 && eightBitValue < 253;
-
+    // 8-bit codes 232..255 (including invalid 253..255 so decodeIsoIec646 throws FormatException)
+    return pos + 8 <= this.information.getSize() && sevenBitValue >= 116;
   }
 
   private DecodedChar decodeIsoIec646(int pos) throws FormatException {
@@ -374,15 +374,11 @@ final class GeneralAppIdDecoder {
       return true;
     }
 
-    if (pos + 6 > this.information.getSize()) {
-      return false;
-    }
-
-    int sixBitValue =  extractNumericValueFromBitArray(pos, 6);
-    return sixBitValue >= 16 && sixBitValue < 63; // 63 not included
+    // 6-bit codes 32..63 (including invalid 63 so decodeAlphanumeric throws FormatException)
+    return pos + 6 <= this.information.getSize() && fiveBitValue >= 16;
   }
 
-  private DecodedChar decodeAlphanumeric(int pos) {
+  private DecodedChar decodeAlphanumeric(int pos) throws FormatException {
     int fiveBitValue = extractNumericValueFromBitArray(pos, 5);
     if (fiveBitValue == 15) {
       return new DecodedChar(pos + 5, DecodedChar.FNC1);
@@ -416,7 +412,7 @@ final class GeneralAppIdDecoder {
         c = '/';
         break;
       default:
-        throw new IllegalStateException("Decoding invalid alphanumeric value: " + sixBitValue);
+        throw FormatException.getFormatInstance();
     }
     return new DecodedChar(pos + 6, c);
   }
