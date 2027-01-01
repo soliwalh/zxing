@@ -138,9 +138,9 @@ public class GrayscaleLuminanceSource extends LuminanceSource {
     }
     // Advance to the end of each tile without crossing either image boundary.
     int tileSize = 32;
-    for (int by = 0; by < height; ) {
+    for (int by = 0; by < height;) {
       int maxY = by + Math.min(tileSize, height - by);
-      for (int bx = 0; bx < width; ) {
+      for (int bx = 0; bx < width;) {
         int maxX = bx + Math.min(tileSize, width - bx);
         for (int x = bx; x < maxX; x++) {
           int dstRow = (width - 1 - x) * height;
