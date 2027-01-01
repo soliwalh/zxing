@@ -613,6 +613,16 @@ public class PDF417DecoderTestCase extends Assert {
   }
 
   @Test
+  public void testECIAfterPunctuationPadding() throws Exception {
+    // Text Compaction ending in punctuation submode is padded with 29, which latches to alpha (PAL)
+    // there, so text encoded after a following ECI must resume in alpha submode. Here the ECI selects
+    // UTF-16BE, whose bytes "~~;;~~" are then text compacted.
+    encodeDecode("~;1~;\u7e7e\u3b3b\u7e7e", Charset.forName("Shift_JIS"), true, true);
+    encodeDecode(" 1;;;\u7e7e\u7e7e\u7e7e;", null, true, true);
+    encodeDecode("1;;;;~~~~~\u65e5", Charset.forName("Shift_JIS"), true, true);
+  }
+
+  @Test
   public void testBinaryMultiECI() throws Exception {
     //Test the cases described in 5.5.5.3 "ECI and Byte Compaction mode using latch 924 and 901"
     performDecodeTest(new int[] {5, 927, 4, 913, 200}, "\u010c");
@@ -824,5 +834,25 @@ public class PDF417DecoderTestCase extends Assert {
         new ResultPoint(stopStartX, full.getHeight() - 1),
         17, 17);
     assertEquals("Hello PDF417", decoded.getText());
+  }
+
+  @Test(expected = FormatException.class)
+  public void testCodewordCountCannotOverlapECCodewords() throws Exception {
+    // Valid RS codeword at EC level 0 (2 EC codewords) whose SLD=3 overlaps parity codeword 727
+    PDF417ScanningDecoder.decodeCodewords(new int[] {3, 65, 727, 869}, 0, new int[0]);
+  }
+
+  @Test
+  public void testByteCompactionBase900Overflow() throws FormatException {
+    // 2^48 - 1 = [429, 11, 71, 222, 855] is the largest valid 6-byte tuple
+    performDecodeTest(new int[] {7, 924, 429, 11, 71, 222, 855}, "\u00ff\u00ff\u00ff\u00ff\u00ff\u00ff");
+
+    // 2^48 = [429, 11, 71, 222, 856] overflows 6 bytes and must throw FormatException
+    try {
+      DecodedBitStreamParser.decode(new int[] {7, 924, 429, 11, 71, 222, 856}, "0");
+      fail("Expected FormatException");
+    } catch (FormatException expected) {
+      // expected
+    }
   }
 }

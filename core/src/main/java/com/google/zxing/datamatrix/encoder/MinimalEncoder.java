@@ -19,6 +19,7 @@ package com.google.zxing.datamatrix.encoder;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import com.google.zxing.Dimension;
@@ -72,12 +73,12 @@ public final class MinimalEncoder {
   static final char[] C40_SHIFT2_CHARS = {'!', '"', '#', '$', '%', '&', '\'', '(', ')', '*',  '+', ',', '-', '.', '/',
                                           ':', ';', '<', '=', '>', '?',  '@', '[', '\\', ']', '^', '_' };
 
+  // Largest ECC 200 symbol (144x144) holds 1558 data codewords; after the 1-codeword mode latch,
+  // at most (1558 - 1) / 2 = 778 C40/Text words (2334 thirds) can fit in any symbol.
+  private static final int MAX_C40_THIRDS = ((1558 - 1) / 2) * 3;
+
 
   private MinimalEncoder() {
-  }
-
-  static boolean isExtendedASCII(char ch, int fnc1) {
-    return ch != fnc1 && ch >= 128 && ch <= 255;
   }
 
   private static boolean isInC40Shift1Set(char ch) {
@@ -151,12 +152,14 @@ public final class MinimalEncoder {
                                        Dimension minSize,
                                        Dimension maxSize) {
     int macroId = 0;
-    if (msg.startsWith(HighLevelEncoder.MACRO_05_HEADER) && msg.endsWith(HighLevelEncoder.MACRO_TRAILER)) {
-      macroId = 5;
-      msg = msg.substring(HighLevelEncoder.MACRO_05_HEADER.length(), msg.length() - 2);
-    } else if (msg.startsWith(HighLevelEncoder.MACRO_06_HEADER) && msg.endsWith(HighLevelEncoder.MACRO_TRAILER)) {
-      macroId = 6;
-      msg = msg.substring(HighLevelEncoder.MACRO_06_HEADER.length(), msg.length() - 2);
+    if (fnc1 < 0) {
+      if (msg.startsWith(HighLevelEncoder.MACRO_05_HEADER) && msg.endsWith(HighLevelEncoder.MACRO_TRAILER)) {
+        macroId = 5;
+        msg = msg.substring(HighLevelEncoder.MACRO_05_HEADER.length(), msg.length() - 2);
+      } else if (msg.startsWith(HighLevelEncoder.MACRO_06_HEADER) && msg.endsWith(HighLevelEncoder.MACRO_TRAILER)) {
+        macroId = 6;
+        msg = msg.substring(HighLevelEncoder.MACRO_06_HEADER.length(), msg.length() - 2);
+      }
     }
     return new String(encode(msg, priorityCharset, fnc1, shape, minSize, maxSize, macroId),
         StandardCharsets.ISO_8859_1);
@@ -219,7 +222,7 @@ public final class MinimalEncoder {
         char ci = input.charAt(i);
         if (c40 && HighLevelEncoder.isNativeC40(ci) || !c40 && HighLevelEncoder.isNativeText(ci)) {
           thirdsCount++; //native
-        } else if (!isExtendedASCII(ci, input.getFNC1Character())) {
+        } else if (!HighLevelEncoder.isExtendedASCII(ci)) {
           thirdsCount += 2; //shift
         } else {
           int asciiValue = ci & 0xff;
@@ -230,6 +233,11 @@ public final class MinimalEncoder {
             thirdsCount += 4; // shift, Upper shift, shift
           }
         }
+      }
+
+      if (thirdsCount > MAX_C40_THIRDS) {
+        characterLength[0] = 0;
+        return 0;
       }
 
       if (thirdsCount % 3 == 0 || ((thirdsCount - 2) % 3 == 0 && i + 1 == input.length())) {
@@ -581,7 +589,7 @@ public final class MinimalEncoder {
           size++;
           if (input.isECI(fromPosition) ||
               (!input.isFNC1(fromPosition) &&
-               isExtendedASCII(input.charAt(fromPosition), input.getFNC1Character()))) {
+               HighLevelEncoder.isExtendedASCII(input.charAt(fromPosition)))) {
             size++;
           }
           if (previousMode == Mode.C40 ||
@@ -698,7 +706,7 @@ public final class MinimalEncoder {
 
     private boolean isSingleCodewordASCII(int pos) {
       return !input.isECI(pos) &&
-          (input.isFNC1(pos) || !isExtendedASCII(input.charAt(pos), input.getFNC1Character()));
+          (input.isFNC1(pos) || !HighLevelEncoder.isExtendedASCII(input.charAt(pos)));
     }
 
     /** Peeks ahead and returns 1 if the postfix consists of exactly two digits, 2 if the postfix consists of exactly
@@ -838,7 +846,7 @@ public final class MinimalEncoder {
       }
     }
 
-    byte[] getC40Words(boolean c40, int fnc1) {
+    byte[] getC40Words(boolean c40) {
       List<Byte> c40Values = new ArrayList<>();
       for (int i = 0; i < characterLength; i++) {
         if (input.isFNC1(fromPosition + i)) {
@@ -849,7 +857,7 @@ public final class MinimalEncoder {
         char ci = input.charAt(fromPosition + i);
         if (c40 && HighLevelEncoder.isNativeC40(ci) || !c40 && HighLevelEncoder.isNativeText(ci)) {
           c40Values.add((byte) getC40Value(c40, ci, -1));
-        } else if (!isExtendedASCII(ci, fnc1)) {
+        } else if (!HighLevelEncoder.isExtendedASCII(ci)) {
           int shiftValue = getShiftValue(ci, c40, -1);
           c40Values.add((byte) shiftValue); //Shift[123]
           c40Values.add((byte) getC40Value(c40, ci, -1));
@@ -961,7 +969,7 @@ public final class MinimalEncoder {
             return getBytes(241,input.getECIValue(fromPosition) + 1);
           } else if (input.isFNC1(fromPosition)) {
             return getBytes(232);
-          } else if (isExtendedASCII(input.charAt(fromPosition), input.getFNC1Character())) {
+          } else if (HighLevelEncoder.isExtendedASCII(input.charAt(fromPosition))) {
             return getBytes(235,input.charAt(fromPosition) - 127);
           } else if (characterLength == 2) {
             return getBytes((input.charAt(fromPosition) - '0') * 10 + input.charAt(fromPosition + 1) - '0' + 130);
@@ -971,9 +979,9 @@ public final class MinimalEncoder {
         case B256:
           return getBytes(input.charAt(fromPosition));
         case C40:
-          return getC40Words(true, input.getFNC1Character());
+          return getC40Words(true);
         case TEXT:
-          return getC40Words(false, input.getFNC1Character());
+          return getC40Words(false);
         case X12:
           return getX12Words();
         case EDF:
@@ -998,42 +1006,41 @@ public final class MinimalEncoder {
            solution.mode == Mode.TEXT ||
            solution.mode == Mode.X12) &&
            solution.getEndMode() != Mode.ASCII) {
-        size += prepend(MinimalEncoder.Edge.getBytes(254),bytesAL);
+        size += appendReversed(MinimalEncoder.Edge.getBytes(254), bytesAL);
       }
       Edge current = solution;
       while (current != null) {
-        size += prepend(current.getDataBytes(),bytesAL);
+        size += appendReversed(current.getDataBytes(), bytesAL);
 
         if (current.previous == null || current.getPreviousStartMode() != current.getMode()) {
           if (current.getMode() == Mode.B256) {
             if (size <= 249) {
-              bytesAL.add(0, (byte) size);
+              bytesAL.add((byte) size);
               size++;
             } else {
-              bytesAL.add(0, (byte) (size % 250));
-              bytesAL.add(0, (byte) (size / 250 + 249));
+              bytesAL.add((byte) (size % 250));
+              bytesAL.add((byte) (size / 250 + 249));
               size += 2;
             }
             randomizePostfixLength.add(bytesAL.size());
             randomizeLengths.add(size);
           }
-          prepend(current.getLatchBytes(), bytesAL);
+          appendReversed(current.getLatchBytes(), bytesAL);
           size = 0;
         }
 
         current = current.previous;
       }
-      if (input.getMacroId() == 5) {
-        size += prepend(MinimalEncoder.Edge.getBytes(236), bytesAL);
-      } else if (input.getMacroId() == 6) {
-        size += prepend(MinimalEncoder.Edge.getBytes(237), bytesAL);
-      }
-
       if (input.hasFNC1Prefix()) {
-        size += prepend(MinimalEncoder.Edge.getBytes(232), bytesAL);
+        size += appendReversed(MinimalEncoder.Edge.getBytes(232), bytesAL);
+      } else if (input.getMacroId() == 5) {
+        size += appendReversed(MinimalEncoder.Edge.getBytes(236), bytesAL);
+      } else if (input.getMacroId() == 6) {
+        size += appendReversed(MinimalEncoder.Edge.getBytes(237), bytesAL);
       }
+      Collections.reverse(bytesAL);
       for (int i = 0; i < randomizePostfixLength.size(); i++) {
-        applyRandomPattern(bytesAL,bytesAL.size() - randomizePostfixLength.get(i), randomizeLengths.get(i));
+        applyRandomPattern(bytesAL, bytesAL.size() - randomizePostfixLength.get(i), randomizeLengths.get(i));
       }
       if (solution != null && needsEDFUnlatch(solution, bytesAL.size())) {
         bytesAL.add((byte) (0x1f << 2)); // unlatch character followed by two zero bits
@@ -1053,9 +1060,9 @@ public final class MinimalEncoder {
       }
     }
 
-    static int prepend(byte[] bytes, List<Byte> into) {
+    static int appendReversed(byte[] bytes, List<Byte> into) {
       for (int i = bytes.length - 1; i >= 0; i--) {
-        into.add(0, bytes[i]);
+        into.add(bytes[i]);
       }
       return bytes.length;
     }
@@ -1108,9 +1115,9 @@ public final class MinimalEncoder {
       return macroId;
     }
 
-    /** Returns the number of codewords written ahead of the data: a macro and/or a leading FNC1. */
+    /** Returns the number of codewords written ahead of the data: a leading FNC1 or a macro. */
     private int getPrefixLength() {
-      return (macroId == 5 || macroId == 6 ? 1 : 0) + (hasFNC1Prefix() ? 1 : 0);
+      return hasFNC1Prefix() || macroId == 5 || macroId == 6 ? 1 : 0;
     }
 
     /** Whether a FNC1 codeword is written ahead of the data, which makes this a GS1 symbol. */

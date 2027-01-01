@@ -43,10 +43,28 @@ public final class EmailAddressParsedResultTestCase extends Assert {
     assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("123@-abcd.com"));
     assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("123@abcd-.com"));
     assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("123@abcd.c-m"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("Contact us at support@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a\r\nb@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a\u0000b@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a\u007Fb@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a@b@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a/b@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a?b@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a#b@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a,b@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a;b@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a\"b@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a\\b@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a(b)@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a[b]@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("<a@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("a>b@example.com"));
+    assertFalse(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("mailto:a@example.com"));
     assertTrue(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("123@abcd.com"));
     assertTrue(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("123@ab-cd.com"));
     assertTrue(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("abc.456@ab-cd.com"));
     assertTrue(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("abc.456@ab-cd.BB-EZ-12.com"));
+    assertTrue(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("bill+ietf_1@example.org"));
     assertTrue(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("建設省.456@ab-cd.com"));
     assertTrue(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("abc.Z456@ab-Cd9Z.co"));
     assertTrue(EmailDoCoMoResultParser.isBasicallyValidEmailAddress("建設省.aZ456@Ab-cd9Z.co"));
@@ -145,6 +163,22 @@ public final class EmailAddressParsedResultTestCase extends Assert {
   }
 
   @Test
+  public void testFieldNamesAreCaseInsensitive() {
+    doTest("mailto:bob@example.org?Cc=foo@example.org&Bcc=srowen@example.org&Subject=Baz&Body=Buzz",
+           new String[] {"bob@example.org"},
+           new String[] {"foo@example.org"},
+           new String[] {"srowen@example.org"},
+           "Baz",
+           "Buzz");
+    doTest("MAILTO:?TO=bob+ietf@example.org&CC=foo+ietf@example.org&BCC=srowen@example.org&SUBJECT=BAZ&BODY=BUZZ",
+           new String[] {"bob+ietf@example.org"},
+           new String[] {"foo+ietf@example.org"},
+           new String[] {"srowen@example.org"},
+           "BAZ",
+           "BUZZ");
+  }
+
+  @Test
   public void testEmailDocomo() {
     doTest("MATMSG:TO:srowen@example.org;;", "srowen@example.org", null, null);
     doTest("MATMSG:TO:srowen@example.org;SUB:Stuff;;", "srowen@example.org", "Stuff", null);
@@ -158,6 +192,22 @@ public final class EmailAddressParsedResultTestCase extends Assert {
     doTest("SMTP:srowen@example.org", "srowen@example.org", null, null);
     doTest("smtp:srowen@example.org:foo", "srowen@example.org", "foo", null);
     doTest("smtp:srowen@example.org:foo:bar", "srowen@example.org", "foo", "bar");
+  }
+
+  @Test
+  public void testNotEmailAddress() {
+    doTestNotEmail("Contact us at support@example.com");
+    doTestNotEmail("Hello\nsupport@example.com");
+    doTestNotEmail("a@b@example.com");
+    doTestNotEmail("MATMSG:TO:a\r\nb@example.com;;");
+    doTestNotEmail("MATMSG:TO:a@b@example.com;;");
+  }
+
+  private static void doTestNotEmail(String contents) {
+    Result fakeResult = new Result(contents, null, null, BarcodeFormat.QR_CODE);
+    ParsedResult result = ResultParser.parseResult(fakeResult);
+    assertSame(ParsedResultType.TEXT, result.getType());
+    assertEquals(contents, result.getDisplayResult());
   }
 
   private static void doTest(String contents,

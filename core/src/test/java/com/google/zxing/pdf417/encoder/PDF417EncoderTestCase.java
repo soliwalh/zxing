@@ -199,6 +199,15 @@ public final class PDF417EncoderTestCase extends Assert {
   }
 
   @Test
+  public void testEncodeTextLatchesToPunctuationAfterOffset() throws Exception {
+    // Text that does not start the message must still latch to punctuation, rather than shift per character
+    String text = PDF417HighLevelEncoder.encodeHighLevel("A1;;;;", Compaction.AUTO, null, false);
+    String numericThenText =
+        PDF417HighLevelEncoder.encodeHighLevel("1234567890123A1;;;;", Compaction.AUTO, null, false);
+    assertTrue(numericThenText.endsWith((char) 900 + text));
+  }
+
+  @Test
   public void testEncodeAutoUTF16BERejectsLoneSurrogates() throws Exception {
     for (String bad : new String[] { "a\uD83D", "\uD83Da", "a\uDE00", "\uDE00\uD83D" }) {
       try {
@@ -260,6 +269,21 @@ public final class PDF417EncoderTestCase extends Assert {
   }
 
   @Test(expected = WriterException.class)
+  public void testEncodeByteRejectsUnmappableChar() throws Exception {
+    PDF417HighLevelEncoder.encodeHighLevel("\u20ac", Compaction.BYTE, StandardCharsets.ISO_8859_1, false);
+  }
+
+  @Test(expected = WriterException.class)
+  public void testEncodeByteRejectsLoneSurrogate() throws Exception {
+    PDF417HighLevelEncoder.encodeHighLevel("a\uD83D", Compaction.BYTE, StandardCharsets.UTF_8, false);
+  }
+
+  @Test(expected = WriterException.class)
+  public void testEncodeAutoECIRejectsLoneSurrogate() throws Exception {
+    PDF417HighLevelEncoder.encodeHighLevel("a\uD83D", Compaction.AUTO, null, true);
+  }
+
+  @Test(expected = WriterException.class)
   public void testEncodeEmptyString() throws Exception {
     PDF417HighLevelEncoder.encodeHighLevel("", Compaction.AUTO, null, false);
   }
@@ -275,6 +299,41 @@ public final class PDF417EncoderTestCase extends Assert {
     testDimensions(input, new Dimensions(5,  30,  7,  7));
     testDimensions(input, new Dimensions(12, 12,  1, 17));
     testDimensions(input, new Dimensions(1,  30,  7,  7));
+  }
+
+  @Test
+  public void testDimensionsMinimumRowsEnforced() throws Exception {
+    int[] dims = PDF417.determineDimensions(5, 30, 1, 10, 20, 8);
+    assertTrue(dims[1] >= 3);
+    assertTrue(dims[0] * dims[1] >= 29);
+  }
+
+  @Test
+  public void testInvalidDimensionsRejected() {
+    int[][] invalid = {
+        {5, 3, 3, 90},    // minCols > maxCols
+        {5, 30, 1, 2},    // maxRows < 3
+        {1, 30, 10, 5},   // minRows > maxRows
+        {31, 40, 3, 90},  // minCols beyond 30
+        {1, 30, 91, 100}, // minRows beyond 90
+        {1, 30, -5, -1},  // negative rows
+        {-5, -1, 3, 90},  // negative cols
+    };
+    for (int[] d : invalid) {
+      try {
+        PDF417.determineDimensions(d[0], d[1], d[2], d[3], 20, 8);
+        fail("Expected WriterException for dimensions " + java.util.Arrays.toString(d));
+      } catch (WriterException expected) {
+        // expected
+      }
+    }
+  }
+
+  @Test
+  public void testNonPositiveMinimumsClamped() throws Exception {
+    int[] dims = PDF417.determineDimensions(0, 30, 0, 90, 20, 8);
+    assertTrue(dims[0] >= 1);
+    assertTrue(dims[1] >= 3);
   }
 
   @Test
@@ -310,6 +369,31 @@ public final class PDF417EncoderTestCase extends Assert {
     assertTrue(dims[0] * dims[1] >= 925);
   }
 
+  @Test
+  public void testMaxInputLength() throws Exception {
+    PDF417 pdf417 = new PDF417();
+    pdf417.setDimensions(30, 1, 90, 3);
+
+    // Maximum valid numeric payload at EC level 0 (2710 digits) still encodes
+    StringBuilder maxDigits = new StringBuilder(2710);
+    for (int i = 0; i < 2710; i++) {
+      maxDigits.append('9');
+    }
+    pdf417.generateBarcodeLogic(maxDigits.toString(), 0, false);
+
+    // Oversized input exceeding 3 * (927 - ecWords) must be rejected before high-level encoding
+    StringBuilder tooBig = new StringBuilder(3000);
+    for (int i = 0; i < 3000; i++) {
+      tooBig.append((i & 1) == 0 ? 'A' : '\u03E8');
+    }
+    try {
+      pdf417.generateBarcodeLogic(tooBig.toString(), 2, true);
+      fail("Expected WriterException for oversized input");
+    } catch (WriterException expected) {
+      // expected
+    }
+  }
+
   public static void testDimensions(String input, Dimensions dimensions) throws Exception {
     int sourceCodeWords = 20;
     int errorCorrectionCodeWords = 8;
@@ -324,6 +408,8 @@ public final class PDF417EncoderTestCase extends Assert {
     assertTrue(dimensions.getMaxCols() >= calculated[0]);
     assertTrue(dimensions.getMinRows() <= calculated[1]);
     assertTrue(dimensions.getMaxRows() >= calculated[1]);
+    assertTrue(calculated[1] >= 3);
+    assertTrue(calculated[0] * calculated[1] >= sourceCodeWords + 1 + errorCorrectionCodeWords);
     assertNotNull(generatePDF417BitMatrix(input, 371, null, dimensions));
   }
 

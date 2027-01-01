@@ -203,8 +203,13 @@ final class PDF417HighLevelEncoder {
     ECIInput input;
     if (autoECI) {
       // Text and Numeric Compaction input is plain ASCII, which needs no ECI
-      input = compaction == Compaction.NUMERIC || compaction == Compaction.TEXT ?
-          new NoECIInput(msg) : new MinimalECIInput(msg, encoding, -1);
+      if (compaction == Compaction.NUMERIC || compaction == Compaction.TEXT) {
+        input = new NoECIInput(msg);
+      } else {
+        // MinimalECIInput throws IllegalStateException if a lone surrogate cannot be encoded by any charset
+        checkSurrogates(msg);
+        input = new MinimalECIInput(msg, encoding, -1);
+      }
     } else {
       input = new NoECIInput(msg);
       if (encoding == null) {
@@ -217,9 +222,6 @@ final class PDF417HighLevelEncoder {
           // compact everything; Text or Numeric Compaction input alone is plain ASCII and needs no ECI.
           if (eci == CharacterSetECI.UnicodeBigUnmarked) {
             if (compaction == Compaction.AUTO) {
-              if (!encoding.newEncoder().canEncode(msg)) {
-                throw new WriterException("Non-encodable character detected in message for " + encoding);
-              }
               compaction = Compaction.BYTE;
             }
             if (compaction == Compaction.BYTE) {
@@ -245,6 +247,9 @@ final class PDF417HighLevelEncoder {
         if (autoECI) {
           encodeMultiECIBinary(input, 0, input.length(), TEXT_COMPACTION, sb);
         } else {
+          if (!encoding.newEncoder().canEncode(msg)) {
+            throw new WriterException("Non-encodable character detected in message for " + encoding);
+          }
           byte[] msgBytes = input.toString().getBytes(encoding);
           encodeBinary(msgBytes, p, msgBytes.length, BYTE_COMPACTION, sb);
         }
@@ -328,6 +333,20 @@ final class PDF417HighLevelEncoder {
                 (int) input.charAt(i) + ") at position #" + i + " - " + errorMessage);
       }
     } 
+  }
+
+  private static void checkSurrogates(String msg) throws WriterException {
+    for (int i = 0; i < msg.length(); i++) {
+      char ch = msg.charAt(i);
+      if (Character.isSurrogate(ch)) {
+        if (Character.isHighSurrogate(ch) && i + 1 < msg.length() && Character.isLowSurrogate(msg.charAt(i + 1))) {
+          i++;
+        } else {
+          throw new WriterException("Non-encodable character detected: " + ch + " (Unicode: " + (int) ch +
+              ") at position #" + i);
+        }
+      }
+    }
   }
 
   /**
@@ -416,7 +435,7 @@ final class PDF417HighLevelEncoder {
                 tmp.append((char) 27); //ll
                 continue;
               } else {
-                if (startpos + idx + 1 < count &&
+                if (idx + 1 < count &&
                     !input.isECI(startpos + idx + 1) &&
                     isPunctuation(input.charAt(startpos + idx + 1))) {
                   submode = SUBMODE_PUNCTUATION;
@@ -456,6 +475,10 @@ final class PDF417HighLevelEncoder {
     }
     if ((len % 2) != 0) {
       sb.append((char) ((h * 30) + 29)); //ps
+      if (submode == SUBMODE_PUNCTUATION) {
+        // 29 is PAL (latch to alpha) in punctuation submode
+        submode = SUBMODE_ALPHA;
+      }
     }
     return submode;
   }

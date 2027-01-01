@@ -153,6 +153,36 @@ public final class DataMatrixWriterTestCase extends Assert {
   }
 
   @Test
+  public void testGS1DataMatrixWithMacroHeaders() throws Exception {
+    Map<DecodeHintType,Object> gs1DecodeHints = Collections.singletonMap(DecodeHintType.ASSUME_GS1, Boolean.TRUE);
+    String[] payloads = {
+        "[)>\u001e05\u001d1234\u001e\u0004",
+        "[)>\u001e05\u001d\u001d1234\u001e\u0004",
+        "[)>\u001e06\u001d\u001d1234\u001e\u0004"
+    };
+
+    for (String payload : payloads) {
+      String encoded = HighLevelEncoder.encodeHighLevel(
+          payload, SymbolShapeHint.FORCE_NONE, null, null, false, true);
+      assertEquals(232, encoded.charAt(0));
+      assertNotEquals(236, encoded.charAt(1));
+      assertNotEquals(237, encoded.charAt(1));
+
+      for (boolean compact : new boolean[] {false, true}) {
+        Map<EncodeHintType,Object> encodeHints = new EnumMap<>(EncodeHintType.class);
+        encodeHints.put(EncodeHintType.GS1_FORMAT, Boolean.TRUE);
+        if (compact) {
+          encodeHints.put(EncodeHintType.DATA_MATRIX_COMPACT, Boolean.TRUE);
+        }
+        BitMatrix matrix = new DataMatrixWriter().encode(payload, BarcodeFormat.DATA_MATRIX, 0, 0, encodeHints);
+        Result result = new DataMatrixReader().decode(toBitmap(matrix), gs1DecodeHints);
+        assertEquals("]d2" + payload, result.getText());
+        assertEquals("]d2", result.getResultMetadata().get(ResultMetadataType.SYMBOLOGY_IDENTIFIER));
+      }
+    }
+  }
+
+  @Test
   public void testNonGS1DataMatrixWithLiteralGSNotMarkedAsGS1() throws Exception {
     String literalGsData = "\u001d0101234567890128\u001d17260101";
     Map<DecodeHintType,Object> gs1DecodeHints = Collections.singletonMap(DecodeHintType.ASSUME_GS1, Boolean.TRUE);
@@ -360,6 +390,7 @@ public final class DataMatrixWriterTestCase extends Assert {
   }
 
   @Test
+  @SuppressWarnings("deprecation")
   public void testForceC40ShortAndExtendedAsciiTailRoundTrip() throws Exception {
     Map<EncodeHintType,Object> encodeHints = Collections.singletonMap(EncodeHintType.FORCE_C40, Boolean.TRUE);
     Map<DecodeHintType,Object> pureHints = Collections.singletonMap(DecodeHintType.PURE_BARCODE, Boolean.TRUE);
@@ -378,10 +409,34 @@ public final class DataMatrixWriterTestCase extends Assert {
         "AAAAAAAAAAAAAAAAAAAAAAAAAAAA\u00C1",
         "AAAAAAAA!",
         "AAAAAAAAa",
-        "AAAAAAAA\u0001"
+        "AAAAAAAA\u0001",
+        "\u00E1\u00E1\u00C1!",
+        "AAA\u00E1\u00E1\u00C1\u00C1\u00C1!"
     };
     for (String payload : payloads) {
       BitMatrix matrix = new DataMatrixWriter().encode(payload, BarcodeFormat.DATA_MATRIX, 0, 0, encodeHints);
+      assertEquals(payload, new DataMatrixReader().decode(toBitmap(matrix), pureHints).getText());
+    }
+
+    // Backtracked FORCE_C40 payloads must fit in the smaller symbol under MAX_SIZE
+    Map<EncodeHintType,Object> constrainedHints = new EnumMap<>(EncodeHintType.class);
+    constrainedHints.put(EncodeHintType.FORCE_C40, Boolean.TRUE);
+    constrainedHints.put(EncodeHintType.MAX_SIZE, new Dimension(14, 14));
+    BitMatrix constrained = new DataMatrixWriter().encode("\u00E1\u00E1\u00C1!", BarcodeFormat.DATA_MATRIX,
+        0, 0, constrainedHints);
+    assertEquals(new Dimension(14, 14), new Dimension(constrained.getWidth(), constrained.getHeight()));
+    assertEquals("\u00E1\u00E1\u00C1!", new DataMatrixReader().decode(toBitmap(constrained), pureHints).getText());
+
+    // C40/Text EOD backtracking round-trip
+    String[] eodPayloads = {
+        "AIMAIMAIMAA!",
+        "aimaimaimaa!",
+        "AIMAIMAIMAA\u00C1",
+        "12AIMAIMAA!",
+        "12AIMAIMAA\u00C1"
+    };
+    for (String payload : eodPayloads) {
+      BitMatrix matrix = new DataMatrixWriter().encode(payload, BarcodeFormat.DATA_MATRIX, 0, 0);
       assertEquals(payload, new DataMatrixReader().decode(toBitmap(matrix), pureHints).getText());
     }
   }
@@ -425,6 +480,30 @@ public final class DataMatrixWriterTestCase extends Assert {
     for (String payload : payloads) {
       BitMatrix matrix = new DataMatrixWriter().encode(payload, BarcodeFormat.DATA_MATRIX, 0, 0);
       assertEquals(payload, new DataMatrixReader().decode(toBitmap(matrix)).getText());
+    }
+  }
+
+  @Test
+  public void testMaxInputLength() throws Exception {
+    DataMatrixWriter writer = new DataMatrixWriter();
+    // 3123 chars: Macro 05 (9 chars -> 1 codeword) + 3114 digits (1557 codewords) = 1558 codewords (144x144)
+    StringBuilder macro3123 = new StringBuilder(3123);
+    macro3123.append("[)>\u001E05\u001D");
+    for (int i = 0; i < 3114; i++) {
+      macro3123.append('0');
+    }
+    macro3123.append("\u001E\u0004");
+    BitMatrix matrix = writer.encode(macro3123.toString(), BarcodeFormat.DATA_MATRIX, 0, 0);
+    assertEquals(144, matrix.getWidth());
+    assertEquals(macro3123.toString(), new DataMatrixReader().decode(toBitmap(matrix),
+        Collections.singletonMap(DecodeHintType.PURE_BARCODE, Boolean.TRUE)).getText());
+
+    try {
+      writer.encode(macro3123 + "0", BarcodeFormat.DATA_MATRIX, 0, 0,
+          Collections.singletonMap(EncodeHintType.DATA_MATRIX_COMPACT, Boolean.TRUE));
+      fail("Expected IllegalArgumentException for oversized input");
+    } catch (IllegalArgumentException expected) {
+      // expected
     }
   }
 
