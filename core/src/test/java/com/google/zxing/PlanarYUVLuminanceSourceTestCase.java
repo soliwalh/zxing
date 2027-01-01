@@ -40,6 +40,19 @@ public final class PlanarYUVLuminanceSourceTestCase extends Assert {
   }
 
   @Test
+  public void testNestedCropUsesCurrentView() {
+    LuminanceSource source =
+        new PlanarYUVLuminanceSource(new byte[9], 3, 3, 0, 0, 3, 3, false);
+    LuminanceSource view = source.crop(1, 1, 1, 1);
+    assertArrayEquals(view.getMatrix(), view.crop(0, 0, 1, 1).getMatrix());
+    assertThrows(IllegalArgumentException.class, () -> view.crop(-1, 0, 1, 1));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(0, -1, 1, 1));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(0, 0, 2, 1));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(0, 0, 1, 2));
+    assertThrows(IllegalArgumentException.class, () -> view.crop(1, 0, Integer.MAX_VALUE, 1));
+  }
+
+  @Test
   public void testNoCrop() {
     PlanarYUVLuminanceSource source =
         new PlanarYUVLuminanceSource(YUV, COLS, ROWS, 0, 0, COLS, ROWS, false);

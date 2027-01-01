@@ -94,6 +94,15 @@ public abstract class LuminanceSource {
     throw new UnsupportedOperationException("This luminance source does not support cropping.");
   }
 
+  // Check the current view before its origin is added to the requested offsets.
+  final void checkCrop(int left, int top, int width, int height) {
+    if (left < 0 || top < 0 || width < 0 || height < 0 ||
+        left > getWidth() || top > getHeight() ||
+        width > getWidth() - left || height > getHeight() - top) {
+      throw new IllegalArgumentException("Crop rectangle does not fit within image data.");
+    }
+  }
+
   /**
    * @return Whether this subclass supports counter-clockwise rotation.
    */

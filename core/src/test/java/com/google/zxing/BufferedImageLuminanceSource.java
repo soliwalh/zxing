@@ -118,6 +118,7 @@ public final class BufferedImageLuminanceSource extends LuminanceSource {
 
   @Override
   public LuminanceSource crop(int left, int top, int width, int height) {
+    checkCrop(left, top, width, height);
     return new BufferedImageLuminanceSource(image, this.left + left, this.top + top, width, height);
   }
 
